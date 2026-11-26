@@ -1,0 +1,29 @@
+{
+  "verified_on": "2026-11-19",
+  "files": [
+    {
+      "path": "data/raw/dem/copernicus_glo30_2021/Copernicus_DSM_COG_10_N30_00_E103_00_DEM.tif",
+      "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N30_00_E103_00_DEM/Copernicus_DSM_COG_10_N30_00_E103_00_DEM.tif",
+      "bytes": 42734774,
+      "sha256": "937b00acfe76c5bf463dd13a8f8a2e5f787729547b73ad4681412b56664bcdcb",
+      "publisher_checksum_algorithm": "md5",
+      "publisher_checksum": "4d7993c404c5dfe00bc0e556f86c5b2f"
+    },
+    {
+      "path": "data/raw/dem/copernicus_glo30_2021/Copernicus_DSM_COG_10_N30_00_E104_00_DEM.tif",
+      "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N30_00_E104_00_DEM/Copernicus_DSM_COG_10_N30_00_E104_00_DEM.tif",
+      "bytes": 44847732,
+      "sha256": "b546d935319f9d2947eb06925d4d57f4ebd89b32f2e193edaf374630850f34dd",
+      "publisher_checksum_algorithm": "md5",
+      "publisher_checksum": "f89090c425c1fd2af1c7ba8338d6af70"
+    },
+    {
+      "path": "data/raw/drivers/hydrorivers_v10_as/HydroRIVERS_v10_as_shp.zip",
+      "url": "https://data.hydrosheds.org/file/HydroRIVERS/HydroRIVERS_v10_as_shp.zip",
+      "bytes": 90510995,
+      "sha256": "29780b0a75f90024f22e7e2029e5e3045f7325cda0528db65c5cc4c864b98525",
+      "publisher_checksum_algorithm": "sha1",
+      "publisher_checksum": "71a92a2defcee8cf8294544a7dfc93c2c1281c3c"
+    }
+  ]
+}

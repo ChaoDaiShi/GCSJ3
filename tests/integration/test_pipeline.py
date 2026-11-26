@@ -589,19 +589,19 @@ def test_p2_g1_real_window_a_to_b(tmp_path: Path):
     """Verify A -> B pipeline on an actual 50x50 window extracted from real Landsat 5 scene.
 
     Checks:
-    1. Real Landsat 5 Level-2 scene exists (data/raw/landsat/1992/level2/LT05_L2SP_129044_19920816_20200914_02_T1).
+    1. Real Landsat 5 Level-2 scene exists (data/raw/landsat/1992/level2/LT05_L2SP_129039_19920816_20200914_02_T1).
     2. Reads actual USGS sensor bands (SR_B1..B5, B7, QA_PIXEL, QA_RADSAT) and MTL.
     3. Evaluates real DN scaling and QA bit masking.
     4. Computes 10-band spectral features on the real window.
     5. Extracts stratified samples, freezes split.json, and validates spatial group isolation.
     """
     repo_root = Path(__file__).resolve().parents[2]
-    real_scene_dir = repo_root / "data" / "raw" / "landsat" / "1992" / "level2" / "LT05_L2SP_129044_19920816_20200914_02_T1"
+    real_scene_dir = repo_root / "data" / "raw" / "landsat" / "1992" / "level2" / "LT05_L2SP_129039_19920816_20200914_02_T1"
 
     if not real_scene_dir.exists():
         pytest.skip(f"Real Landsat 5 scene directory not found at {real_scene_dir}")
 
-    mtl_path = real_scene_dir / "LT05_L2SP_129044_19920816_20200914_02_T1_MTL.txt"
+    mtl_path = real_scene_dir / "LT05_L2SP_129039_19920816_20200914_02_T1_MTL.txt"
     assert mtl_path.exists()
     meta = parse_mtl_metadata(mtl_path)
     assert meta["SPACECRAFT_ID"] == "LANDSAT_5"
@@ -611,7 +611,7 @@ def test_p2_g1_real_window_a_to_b(tmp_path: Path):
     ctx, _, _ = _setup_g1_test_environment(tmp_path)
 
     # Pick a 50x50 window from the center of the real Landsat 5 raster
-    b1_path = real_scene_dir / "LT05_L2SP_129044_19920816_20200914_02_T1_SR_B1.TIF"
+    b1_path = real_scene_dir / "LT05_L2SP_129039_19920816_20200914_02_T1_SR_B1.TIF"
     with rasterio.open(b1_path) as src_b1:
         full_height, full_width = src_b1.height, src_b1.width
         crs = src_b1.crs.to_string()
@@ -626,16 +626,16 @@ def test_p2_g1_real_window_a_to_b(tmp_path: Path):
     real_band_nums = [1, 2, 3, 4, 5, 7]
     sr_bands_data = []
     for b_num in real_band_nums:
-        b_file = real_scene_dir / f"LT05_L2SP_129044_19920816_20200914_02_T1_SR_B{b_num}.TIF"
+        b_file = real_scene_dir / f"LT05_L2SP_129039_19920816_20200914_02_T1_SR_B{b_num}.TIF"
         with rasterio.open(b_file) as b_src:
             sr_bands_data.append(b_src.read(1, window=window))
 
     # Read QA_PIXEL and QA_RADSAT
-    qa_pixel_file = real_scene_dir / "LT05_L2SP_129044_19920816_20200914_02_T1_QA_PIXEL.TIF"
+    qa_pixel_file = real_scene_dir / "LT05_L2SP_129039_19920816_20200914_02_T1_QA_PIXEL.TIF"
     with rasterio.open(qa_pixel_file) as qa_src:
         qa_pixel_win = qa_src.read(1, window=window)
 
-    qa_radsat_file = real_scene_dir / "LT05_L2SP_129044_19920816_20200914_02_T1_QA_RADSAT.TIF"
+    qa_radsat_file = real_scene_dir / "LT05_L2SP_129039_19920816_20200914_02_T1_QA_RADSAT.TIF"
     with rasterio.open(qa_radsat_file) as rad_src:
         qa_radsat_win = rad_src.read(1, window=window)
 

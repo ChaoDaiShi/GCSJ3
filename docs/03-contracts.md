@@ -1,6 +1,6 @@
 # 第一阶段公共数据与接口契约 v1
 
-本文件和 `configs/project.toml` 是并发工作的共同基准。以下路径、结构、类型与函数均为**未来实现约定**。当前不存在对应业务 Python 文件。I 为契约唯一维护者；修改时同时通知受影响工作线并更新验收项。
+本文件和 `configs/project.toml` 是基线流程的共同基准。2026-11-18 补充交付接入采用四类、19 维、30 m 定量网格；路径与文件存在性以本次实测记录为准，接口约定本身不代表已通过真实数据验收。优化版 `xindu_f22_v1` 为独立契约，见 [接入说明](13-delivery-integration.md)。
 
 ## 1. 路径与网格
 
@@ -46,20 +46,20 @@ QA 口径：Landsat 5 排除 QA_PIXEL 位 0/1/3/4/5；Landsat 8 额外排除位 
 | 文件 | 规定 |
 | --- | --- |
 | `data/samples/{year}/labels.gpkg` | `labels` 图层，Polygon/MultiPolygon，EPSG:32648 |
-| `data/processed/{year}/features_30m.tif` | Float32，固定 10 波段，NoData=-9999 |
+| `data/processed/{year}/features_30m.tif` | Float32，19 波段，NoData=-9999；与 `processed/features/feat_{year}_30m.tif` 内容一致 |
 | `data/processed/{year}/valid_features_30m.tif` | Byte，1/0/255 同上 |
 | `data/processed/samples/{year}/train.csv` | 仅训练地块的有效像元 |
 | `data/processed/samples/{year}/holdout.csv` | 仅冻结的独立评价地块的有效像元 |
 | `data/processed/samples/{year}/split.json` | 每个 group 的 split、种子、分组数与每类像元数 |
 
-样本面字段：`sample_id`（唯一字符串）、`group_id`（地块组字符串）、`year`（整数）、`class_id`（1—5）、`label_source`（标签依据）、`source_date`（依据时相）、`annotator`（标注人）、`split`（unassigned/train/holdout）。同一组仅一个类别，每类至少 8 组；空间不相连的地块分别分组，邻接且本质同一地块不得拆组。不同类别样本面不能重叠，标签须避开混合地物像元和云区。
+样本面字段：`sample_id`（唯一字符串）、`group_id`（地块组字符串）、`year`（整数）、`class_id`（1—4）、`label_source`（标签依据）、`source_date`（依据时相）、`annotator`（标注人）。本次交付另有 `review`；冻结的 train/holdout 归属读取 `processed/samples/{year}/split.json`，不要求回写原始样本面。同一组仅一个类别，每类至少 8 组；空间不相连的地块分别分组，邻接且本质同一地块不得拆组。不同类别样本面不能重叠，标签须避开混合地物像元和云区。
 
 B 按 class_id 分层，对每类 group_id 执行固定种子的 GroupShuffleSplit（25% 组留出），将结果合并为全年的划分，至少 2 组/类进入 holdout。分组发生在像元展开之前；`split.json` 冻结后，重新提取特征也必须沿用同一分组，不能因重跑换一套验证样本。[分组划分 API](https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.GroupShuffleSplit.html)
 
 样本 CSV 表头固定：
 
 ```csv
-sample_id,group_id,year,class_id,row,col,x,y,blue,green,red,nir,swir1,swir2,ndvi,ndbi,mndwi,bsi
+sample_id,group_id,year,class_id,row,col,x,y,blue,green,red,nir,swir1,swir2,ndvi,savi,mndwi,ndbi,ui,bsi,ibi,nir_mean,nir_std,red_mean,red_std,swir1_mean,swir1_std
 ```
 
 row/col 从 0 起，x/y 是 EPSG:32648 像元中心坐标；只提取中心落在样本面内的有效像元。重复像元不能跨组或跨 split。样本表不包含不完整特征。
@@ -80,11 +80,11 @@ BSI   = ((swir1 + red) - (nir + blue)) / ((swir1 + red) + (nir + blue))
 | 文件 | 规定 | 所有者 |
 | --- | --- | --- |
 | `outputs/models/{year}/rf.joblib` | dict：`estimator/feature_names/class_codes/year/config/split_sha256` | C |
-| `outputs/rasters/lulc_{year}_raw_30m.tif` | Byte，类别 1—5，NoData=0，公共 30m 网格 | C |
+| `outputs/rasters/lulc_{year}_raw_30m.tif` | Byte，类别 1—4，NoData=0，公共 30m 网格；本次交付未提供 raw | C |
 | `reports/accuracy/training_{year}.json` | 训练组数、像元数、模型参数、训练输入摘要；不含留出调参结果 | C |
 | `outputs/rasters/lulc_{year}_final_30m.tif` | Byte，去噪后类别；NoData 范围保持不变 | D |
 | `outputs/vectors/{year}/lulc_{year}.shp` | 成套 SHP，含 class_id/class_name/year/area_km2 | D |
-| `outputs/tables/confusion_{year}_{variant}.csv` | variant 为 raw/final；行是真值，列是预测，顺序 1—5 | D |
+| `outputs/tables/confusion_{year}_{variant}.csv` | variant 为 raw/final；行是真值，列是预测，顺序 1—4 | D |
 | `outputs/tables/metrics_{year}_{variant}.csv` | class_id/precision/recall/f1/support | D |
 | `reports/accuracy/evaluation_{year}.json`、`.md` | raw 与 final 评价、OA、各类指标、样本/组数、门槛结果 | D |
 
@@ -176,7 +176,7 @@ class ChangeData:
 | preprocess.py / A | `prepare_boundaries(ctx: ProjectContext) -> Path` | 读边界登记，输出标准 GPKG、网格和 AOI 掩膜；返回 GPKG |
 | preprocess.py / A | `preprocess_year(ctx: ProjectContext, year: int) -> PreparedData` | 读选中场景，生成 30m SR 与掩膜 |
 | preprocess.py / A | `pansharpen_2021(ctx: ProjectContext) -> Path` | 输出 15m RGB 融合；返回栅格路径 |
-| samples.py / B | `build_samples(ctx: ProjectContext, year: int) -> SampleData` | 生成十维特征、冻结组划分、提取样本 |
+| samples.py / B | `build_samples(ctx: ProjectContext, year: int) -> SampleData` | 读取当前 19 维特征、复用冻结组划分、提取训练及留出样本 |
 | classify.py / C | `train_predict(ctx: ProjectContext, year: int) -> ClassificationData` | 训练 RF 并预测原始分类 |
 | evaluate.py / D | `finalize_evaluate(ctx: ProjectContext, year: int) -> EvaluationData` | 去噪、矢量化、在 holdout 位置评价 raw/final |
 | analyze.py / E | `analyze_change(ctx: ProjectContext) -> ChangeData` | 共同有效变化、矢量相交、街镇及区级表 |

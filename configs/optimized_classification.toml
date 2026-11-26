@@ -1,0 +1,199 @@
+# 新都区优化版遥感分类多阶段配置契约 (xindu_optimized_4class)
+# 版本: 1.0 (2026-11-10 契约冻结)
+# 本配置文件定义了四分类、22维特征体系、两期30m/单期15m网格、
+# 像元级基线对照、SLIC超像素、Stacking集成模型及DenseCRF后处理的全部科学参数。
+# 19 维基线与本契约独立。光谱/纹理前 18 项已由真实交付生成，
+# 后四项由登记的公开静态 DEM/河网计算；来源时期不等同于每期影像年份。
+
+schema_version = 1                              # 配置结构版本，用于区分字段定义。
+project_slug = "rs-urban-optimized-classification" # 项目标识，供批次及成果区分。
+study_area = "成都市新都区"                         # 研究区显示名称，真实边界由矢量文件提供。
+method_revision = "xindu_opt_v1.0"                # 算法方案版本，写入训练与批次记录。
+feature_schema_id = "xindu_f22_v1"                # 特征契约编号，绑定 22 个波段的名称和顺序。
+sample_version = "v1"                            # 根级样本版本，供模型元数据追溯。
+split_id = "spatial_stratified_v1"                 # 根级划分方案标识，供模型元数据追溯。
+target_crs = "EPSG:32648"                         # 分析用 WGS 84 / UTM 48N，距离单位为米。
+random_seed = 42                                 # 全局随机种子。子模块可使用各自显式配置的种子。
+
+# 每项为 [观测年份, 像元边长（米）]。两期变化量算使用同一 30 m 网格，2021 年 15 m 单独评价。
+supported_grid_keys = [
+    [1992, 30],
+    [2021, 30],
+    [2021, 15],
+]
+
+[classes]
+order = [1, 2, 3, 4] # 分类编码和概率波段的固定顺序，混淆矩阵行列也使用此顺序。
+names = { "1" = "城镇及建设用地", "2" = "耕地", "3" = "林草植被", "4" = "水体" } # 编码到图例名称。
+colors = { "1" = "#D95F02", "2" = "#E6C84F", "3" = "#2E8B57", "4" = "#377EB8" } # 图例颜色，供制图。
+
+[pixels]
+class_nodata = 0         # 分类栅格中 0 表示没有有效分类。
+mask_valid = 1           # 有效掩膜中 1 表示可用于该阶段的像元。
+mask_nodata_in = 0       # 有效掩膜中 0 表示区内缺测或特征无效。
+mask_nodata_out = 255    # 有效掩膜中 255 表示研究区外。
+float_nodata = -9999.0   # 浮点特征或概率栅格写盘时的缺测值。
+
+[features]
+# 本段登记上游特征生产口径；features.py 实现约定的指数和窗口，训练按 contracts.py 固定波段顺序读入。
+schema_id = "xindu_f22_v1" # 本段的特征编号，与根级编号和 features.json 一致。
+# 以下顺序对应 features.tif 的第 1 至 22 波段，也对应对象表的输入列。
+order = [
+    "blue",            # 蓝波段地表反射率。
+    "green",           # 绿波段地表反射率，用于水体指数等。
+    "red",             # 红波段地表反射率，用于植被指数等。
+    "nir",             # 近红外反射率，植被识别及窗口纹理的输入。
+    "swir1",           # 短波红外 1，参与水体、裸地和建设指数。
+    "swir2",           # 短波红外 2，参与城市指数 UI。
+    "ndvi",            # 归一化植被指数：(近红外 - 红) / (近红外 + 红)。
+    "savi",            # 土壤调节植被指数，减轻土壤背景对低覆盖植被的影响。
+    "mndwi",           # 改进归一化水体指数，比较绿光与短波红外 1。
+    "ndbi",            # 归一化建筑指数，比较短波红外 1 与近红外。
+    "ui",              # 城市指数，比较短波红外 2 与近红外。
+    "bsi",             # 裸土指数，比较短波红外 1 加红光与近红外加蓝光。
+    "ibi",             # 建设用地组合指数，比较建设响应与植被、水体背景响应。
+    "glcm_contrast",   # 邻接灰度差的平方加权均值，描述局部明暗差异。
+    "glcm_variance",   # 共生矩阵灰度边缘分布的总体方差，描述离散程度。
+    "glcm_entropy",    # 共生概率的熵，描述局部纹理复杂程度。
+    "nir_mean",        # 5×5 窗口内有效近红外反射率均值。
+    "nir_std",         # 同一窗口内有效近红外反射率的总体标准差。
+    "elevation_m",     # 平滑后的地表高程，单位米。
+    "slope_deg",       # 由平滑高程的梯度得到的坡度，单位度。
+    "twi",             # 地形湿润指数，基于比集水面积和坡度，无量纲。
+    "river_distance_m", # 像元中心到最近河网线的平面距离，单位米。
+]
+reflectance_bands = ["blue", "green", "red", "nir", "swir1", "swir2"] # 实景输入的六个反射率通道。
+spectral_indices = ["ndvi", "savi", "mndwi", "ndbi", "ui", "bsi", "ibi"] # 指数产物的分组和排列。
+savi_l = 0.5                 # SAVI 中的土壤背景调节常数 L。
+glcm_features = ["glcm_contrast", "glcm_variance", "glcm_entropy"] # GLCM 输出的三个指标。
+glcm_window_size = 5          # 近红外纹理窗口边长，以像元计。
+glcm_quantization_levels = 16 # 将近红外反射率映射到 16 个灰度等级后统计共生频数。
+glcm_log_base = "log2"        # 熵使用以 2 为底的对数。
+# 相邻像元的 [行偏移, 列偏移]，覆盖水平、两条对角线和垂直方向；每个方向单独归一化。
+glcm_offsets = [
+    [0, 1],
+    [1, 1],
+    [1, 0],
+    [1, -1],
+]
+nir_stats_features = ["nir_mean", "nir_std"] # 局部统计的两项输出。
+nir_stats_window_size = 5                    # 局部均值与标准差窗口的像元边长。
+terrain_hydro_features = ["elevation_m", "slope_deg", "twi", "river_distance_m"] # 第 19 至 22 波段。
+
+[terrain_hydro]
+dem_path = "processed/ancillary/copernicus_glo30_mosaic.tif"       # DSM 拼接栅格，相对数据目录。
+rivers_path = "processed/ancillary/hydrorivers_v10_xindu_30km.gpkg" # 河网矢量文件，相对数据目录。
+rivers_layer = "rivers"                                           # GeoPackage 中的河网图层名。
+provenance_path = "reports/data/2026-11-19-terrain-hydro-provenance.json" # 来源和时期记录，相对项目根目录。
+dem_smooth_window_pixels = 5                                      # 平滑高程窗口边长，单位像元。
+twi_buffer_m = 2010                                               # 汇流计算时向网格外延伸的距离，单位米。
+river_selection_buffer_m = 30000                                  # 河网预筛选缓冲半径，供距离结果检查，单位米。
+source_epoch_policy = "shared_static_reference_not_period_specific" # 两期共享的静态参考资料，时期不等同于影像。
+
+[sampling]
+train_fraction = 0.70                   # 训练空间组的目标比例。按整组划分，实际比例会受组数影响。
+holdout_fraction = 0.30                 # 留出空间组的目标比例，用于计算各类留出组数。
+seed = 42                               # 样本划分种子登记值。
+split_id = "spatial_stratified_v1"        # 记录空间划分版本。
+sample_version = "v1"                   # 样本版本，参与评价批次留出集标识的计算。
+minimum_holdout_groups_per_class = 2     # 每类留出集的最小空间组数。
+target_rois_per_class_2021 = 400        # 2021 年每类 ROI 的计划目标。实测样本数量见批次记录。
+origin_types = ["manual", "cva_transfer"] # 样本来源字段的取值，分别为人工标注和 CVA 候选迁移。
+
+[cva]
+# 早期方案的迁移样本口径。11 月 23 日实景实验配置另设 enabled=false，只使用人工样本。
+percentile = 30.0                       # 用变化幅度的第 30 百分位筛选变化较小的候选像元。
+interpolation = "linear"               # 计算百分位时的线性插值约定。
+bands = ["blue", "green", "red", "nir", "swir1", "swir2"] # CVA 六波段差值向量的顺序。
+require_clcd_match = true              # 可选迁移流程要求与映射后的 CLCD 类别一致。
+
+[baselines.svm_6band]
+model_id = "svm_6band"        # 六波段像元 SVM 的评价与导出标识。
+bands = ["blue", "green", "red", "nir", "swir1", "swir2"] # 用六个反射率波段，不加指数与对象统计。
+feature_count = 6            # 该对照的输入维数。
+scaler = "StandardScaler"    # 用训练样本均值与标准差对各特征标准化。
+kernel = "rbf"               # 高斯径向基核，用于学习非线性分类边界。
+c = 10.0                     # 误分惩罚，值较大时更倾向于拟合训练样本。
+gamma = "scale"              # 核宽系数按特征数和数据方差计算。
+
+[baselines.rf_indices]
+model_id = "rf_indices" # 13 维像元随机森林对照的标识，区别于交付的 19 维随机森林。
+# 前六项反射率、后七项指数；字段含义见 features.order。
+bands = [
+    "blue",
+    "green",
+    "red",
+    "nir",
+    "swir1",
+    "swir2",
+    "ndvi",
+    "savi",
+    "mndwi",
+    "ndbi",
+    "ui",
+    "bsi",
+    "ibi",
+]
+feature_count = 13                   # 该对照的输入维数。
+n_estimators = 300                   # 随机森林树数。
+min_samples_leaf = 2                 # 每个叶节点至少保留的训练样本数。
+max_features = "sqrt"                # 每次分裂只抽取约为总特征数平方根的特征作为候选。
+class_weight = "balanced_subsample"  # 按每棵树的重采样样本频率平衡各类权重。
+random_state = 42                    # 固定抽样与特征选择的随机性。
+
+[segmentation.slic]
+channels = ["nir", "red", "green"] # 分割用的三个通道，当前实现在 objects.py 固定此顺序。
+convert2lab = false               # 此处是遥感假彩色，SLIC 不转到 Lab 颜色空间。
+compactness = 15.0                # 空间规则性相对于通道相似度的权重。
+start_label = 1                   # 对象编号从 1 开始，0 保留给无效背景。
+target_segment_area_m2 = 5400.0    # 目标对象面积，单位平方米，用于换算计划对象数。
+mask_only = true                  # 分割对象只占有效掩膜内的像元。
+# 实景批次配置另外设 tile_size_pixels=96（核心块边长）、tile_halo_pixels=12（每侧外扩像元数）。
+
+# C06 对象分类：三种基模型使用同一组对象特征，逻辑回归使用它们的折外概率。
+[stacking]
+model_id = "obia_stacking"           # 对象集成模型标识；评价表中此 ID 指最终 CRF 分类图。
+n_splits = 5                        # 元模型训练采用的空间分组交叉验证折数。
+stack_method = "predict_proba"       # 各基模型向元模型提供四类概率。
+passthrough = false                 # false 时元模型只接收 3×4 列概率，不拼接原 22 维特征。
+feature_count = 22                  # 标注输入维数；训练按 contracts.py 的 FEATURE_NAMES 取列。
+
+[stacking.rf]
+n_estimators = 300                  # 对象随机森林的树数。
+max_depth = 18                      # 每棵树允许的最大深度。
+class_weight = "balanced"           # 逆向按训练类别频率设置权重。
+random_state = 42                   # 固定随机森林的重采样与特征抽取。
+
+[stacking.lightgbm]
+n_estimators = 300                  # 提升轮数；四分类时每轮为每个类别建树。
+learning_rate = 0.05                # 每轮新增树对当前预测的权重缩减比例。
+num_leaves = 31                     # 每棵树允许的最大叶节点数。
+random_state = 42                   # 固定训练中的随机过程。
+
+[stacking.catboost]
+iterations = 300                    # 提升训练迭代轮数。
+depth = 6                           # 对称树的目标深度，同一深度共用一个分裂条件。
+learning_rate = 0.06                # 每轮新增树的权重缩减比例。
+random_seed = 42                    # CatBoost 使用的随机种子字段。
+
+[stacking.meta_learner]
+algorithm = "LogisticRegression"   # 记录元模型类型；stacking.py 固定构造逻辑回归。
+c = 1.0                            # 正则化强度的倒数，越小则约束越强。
+max_iter = 500                     # 元模型求解器最大迭代次数。
+random_state = 42                  # 传给求解器；默认求解器不使用此参数。
+
+[postprocess.densecrf]
+unary_min_prob = 1e-6                     # 取负对数前的最小概率，避免 log(0)。
+iterations = 5                           # 均值场近似推断的迭代次数。
+spatial_weight = 3.0                     # 纯距离项作用强度。
+spatial_sigma_m = 90.0                   # 纯距离项的空间尺度，单位米。
+bilateral_weight = 5.0                   # 同时考虑位置和光谱的联合项权重。
+bilateral_spatial_sigma_m = 240.0        # 联合项的空间尺度，单位米。
+bilateral_spectral_sigma = 0.10          # 联合项的光谱尺度，使用反射率量纲。
+bilateral_bands = ["nir", "red", "green"] # 联合项使用的分波段口径，实际参考通道在推断代码中读取。
+
+[evaluation]
+minimum_oa_exclusive = 0.75           # OBIA 最低门槛，OA 必须严格大于该值。
+target_oa_exclusive = 0.88            # OBIA 优化目标，OA 必须严格大于该值。
+minimum_holdout_groups_per_class = 2  # 评价的每类留出组数口径，实际划分按 sampling 段核验。
+class_order = [1, 2, 3, 4]            # 混淆矩阵行列的类别编码顺序。

@@ -73,7 +73,7 @@ onMounted(() => release.refresh())
           >
             <component :is="item.icon" :size="17" :stroke-width="1.8" />
             <span>{{ item.label }}</span>
-            <span v-if="item.to === '/map'" class="nav-live-dot"></span>
+            <span v-if="item.to === '/map' && release.manifest?.resources.layers?.status !== 'ready'" class="nav-live-dot"></span>
           </RouterLink>
         </div>
       </nav>

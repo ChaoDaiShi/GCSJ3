@@ -25,9 +25,16 @@
 | **[手工标注作业单（64 组）](11-manual-annotation-worksheet.md)** | **【照这个做】**四类八组两年的逐组操作、去哪找、怎么认、自检与编号表 |
 | [候选样本复核手册](10-candidate-review-sop.md) | 机器候选面（每类 15 个）的逐条复核流程与判断标准 |
 | [环境配置说明](02-environment.md) | 本机变量与科学参数分离原则、F 盘离线独立环境与 QGIS 环境隔离指南 |
-| [公共数据与接口契约](03-contracts.md) | 30m 公共网格、四类代码、四类变化、十维特征向量与 CLI 调用接口规范 |
+| [公共数据与接口契约](03-contracts.md) | 30m 公共网格、四类代码、四类变化、当前 19 维基线与 CLI 调用接口规范 |
+| [2026-11-18 补充交付接入](13-delivery-integration.md) | 当前工作副本路径、19/22 维差异、冻结分组复用、真实复核证据与剩余缺口 |
+| [F 盘独立环境与特征计算](14-project-environment.md) | `.venv` 环境、requirements、原生构建锁、安装/激活命令和 18 维部分交接 |
+| [待补原始数据清单](15-required-original-data.md) | DEM/河网公开源已取得；剩余原始 L2/PAN、边界/验证资料与可选驱动资料 |
+| [公开 DEM/河网与 22 维交接](16-terrain-hydro-sources.md) | 来源、时期、水平/垂直坐标、原件校验、四项算法、完整特征与限制 |
+| [新都四类分类算法对照](17-classification-comparison.md) | 原始 L2 复现、SLIC/Stacking/DenseCRF 原理、现场留出对照和采纳范围 |
 | [B/C/D 优化流程](12-bcd-workflow.md) | 分类对比、空间扩张与驱动分析、六组图件和报告的命令、输入与科学口径 |
 | [变更记录：B/C/D 实现与本机验证](changes/2026-11-12-bcd-implementation.md) | 本次实现范围、测试证据、缺失数据和可选依赖、待运行工作 |
+| [优化版后端接口文档](08-backend-api.md) | 前端只读成果联调草案，约定四类分类、地图、统计、专题分析与下载 |
+| [优化版分类多阶段并发开发文档](superpowers/plans/2026-11-10-optimized-classification-parallel-plan.md) | 四类分类的 C00–C11 工作包、可并行开发范围、实景依赖与验收交付 |
 | [可执行验收矩阵](04-acceptance.md) | 科学门禁（OA>0.75）、面积平衡、数据完整性及测试验证标准 |
 | [决策与技术来源](05-decisions-and-sources.md) | 遥感传感器、GDAL 算法、USGS 规范与团队角色定义依据 |
 | [样本解译与标注指南](labeling-guide.md) | 四类地物在 Landsat 5/8 假彩色与真彩色下的判读准则与 group_id 空间分组规范 |
@@ -40,7 +47,7 @@
 
 1. **总览与架构**：开发与审查人员首先阅读 [QGIS 开发全景指南](qgis-development-guide.md) 与 [公共数据与接口契约](03-contracts.md)。
 2. **任务认领与派工**：按 [工作包拆解表](qgis-wbs-packages.md) 认领 W01 至 W28 切片，执行前明确可改文件、接口规范与验收断言，严禁跨模块越权修改。
-3. **环境隔离规范**：严格遵守两套环境隔离原则，离线科学计算运行于 `F:\rs-tools\envs\rs-city`（Conda 环境），QGIS 工程构建与真加载运行于 QGIS 3.44 LTR 内置 Python 环境或通过标准化文件契约交互。
+3. **环境隔离规范**：离线科学计算使用本项目 `F:\工程实践3\.venv`（Conda 环境），通过 `. .\activate-rs-city.ps1` 激活并禁用用户 Python 站点；QGIS 真加载使用独立 QGIS 3.44 LTR 原生环境。旧全局 rs-city 环境不作为当前项目默认环境。
 4. **科学门禁**：最终留出集 (Holdout) 仅在 W22 独立评价阶段一次性读取，严格遵循行真列测与未舍入 OA > 0.75 准则。
 | [changes/2026-11-09-feature-19dim-22dim-comparison.md](changes/2026-11-09-feature-19dim-22dim-comparison.md) | 10 / 22 / 19 维特征对照，地形特征空间泄漏的证据与决策 |
 | [changes/2026-11-09-2021-summer-scene-and-label-check.md](changes/2026-11-09-2021-summer-scene-and-label-check.md) | 2021 夏季影像入库、换季重跑结果、城镇样本错误的证据与候选面生成 |

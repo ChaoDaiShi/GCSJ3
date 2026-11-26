@@ -24,11 +24,14 @@ from rs_urban.enhance import check_grid, digest, write_json
 
 
 def metric_crs(crs):
+    # 后续面积、距离和格网大小都按米和平方米计算，因此入口要求米制投影。
     if crs is None or not crs.is_projected or crs.linear_units_factor[1] != 1:
         raise ValueError("Analysis requires a projected CRS with metre units.")
 
 
 def polygons(array, mask, transform, crs, field="value", connectivity=4):
+    # array 是整型标签栅格，mask 限定参与矢量化的像元。
+    # transform 将行列映射到 crs 的平面坐标，field 是保留像元标签的输出属性名。
     records = [
         {field: int(value), "geometry": shape(geom)}
         for geom, value in shapes(
@@ -51,6 +54,8 @@ def connected_patches(mask, transform, crs, connectivity=4):
 
 
 def transition_polygons(first, second, common, transform, crs, study):
+    # first/second 为前后期类别，common 为共同有效掩膜，study 为研究区面。
+    # 将两期类别合成整数，例如 203 代表 2→3。先矢量化再裁剪，保留边界处部分像元的面积。
     encoded = first.astype(np.int32) * 100 + second
     frame = polygons(encoded, common, transform, crs, "transition")
     frame.geometry = frame.geometry.intersection(study)
@@ -58,6 +63,7 @@ def transition_polygons(first, second, common, transform, crs, study):
     frame["from_class"] = frame.transition // 100
     frame["to_class"] = frame.transition % 100
     frame["area_km2"] = frame.area / 1e6
+    # change_id 根据两期是否为类别 1 分成持续建设、新增、转出和持续非建设四组。
     frame["change_id"] = np.select(
         [
             (frame.from_class == 1) & (frame.to_class == 1),
@@ -69,6 +75,8 @@ def transition_polygons(first, second, common, transform, crs, study):
 
 
 def lei_index(patch, old_built, observed, buffer_m=100.0):
+    # patch 是新增建设斑块，old_built 是期初建设几何，observed 是共同有效观测范围。
+    # ring 取斑块外侧宽 buffer_m 米且有观测的环带，lei 为其中期初建设面积的百分比。
     if buffer_m <= 0:
         raise ValueError("LEI buffer must be positive.")
     ring = patch.buffer(buffer_m).difference(patch).intersection(observed)
@@ -81,6 +89,7 @@ def lei_index(patch, old_built, observed, buffer_m=100.0):
         if abs(lei - boundary) < 1e-9:
             lei = boundary
     return {
+        # 大于 50% 为填充式，有覆盖但不超过 50% 为边缘式，恰为 0 为飞地式。
         "lei": lei, "type": "infilling" if lei > 50 else ("edge" if lei > 0 else "outlying"),
         "ring_m2": ring.area, "old_m2": area,
     }
@@ -91,6 +100,7 @@ def area_ellipse(geometry):
     if geometry.is_empty or geometry.area == 0:
         return None
     cx, cy = geometry.centroid.coords[0]
+    # 按面均匀加权，并对孔洞扣减。xx、yy、xy 积分表达相对于重心的二阶矩。
     xx = yy = xy = area = 0.0
     parts = [geometry] if geometry.geom_type == "Polygon" else list(geometry.geoms)
     for part in parts:
@@ -109,6 +119,7 @@ def area_ellipse(geometry):
             yy += np.sum((y * y + y * v + v * v) * cross) / 12
             xy += np.sum((2 * x * y + x * v + u * y + 2 * u * v) * cross) / 24
     covariance = np.array([[xx, xy], [xy, yy]]) / area
+    # 特征向量给出主轴方向，特征值给出各轴的方差，角度从正东逆时针计算。
     eigenvalues, vectors = np.linalg.eigh(covariance)
     order = eigenvalues.argsort()[::-1]
     eigenvalues, vectors = eigenvalues[order], vectors[:, order]
@@ -123,6 +134,7 @@ def area_ellipse(geometry):
 
 
 def landscape_metrics(built, observed, resolution_m=30.0, connectivity=4):
+    # built 是建设用地掩膜，observed 是共同有效域，connectivity 定义哪些像元属于同一斑块。
     built = np.asarray(built, dtype=bool) & observed
     structure = ndimage.generate_binary_structure(2, 1 if connectivity == 4 else 2)
     labeled, count = ndimage.label(built, structure)
@@ -146,6 +158,8 @@ def landscape_metrics(built, observed, resolution_m=30.0, connectivity=4):
         out=np.full(len(areas), np.nan), where=denom != 0,
     )
     return {
+        # pd_per_100ha 为每百公顷斑块数，lpi_pct 是最大斑块面积占有效区的百分比。
+        # ai_pct 为实际同类共边数占理论最大值的百分比，frac_am 为按斑块面积加权的分形维数。
         "patch_count": count, "pd_per_100ha": count * 1e6 / landscape_area,
         "lpi_pct": float(areas.max() / landscape_area * 100),
         "ai_pct": 100 * adjacency / max_adjacency if max_adjacency else None,
@@ -169,6 +183,8 @@ def grid_fingerprint(raster):
 
 
 def make_grid(study, observed, transitions, size_m, years, minimum_coverage, crs):
+    # study 是行政区，observed 是共同有效面，transitions 包含建设新增和转出图斑。
+    # size_m 设置边长，years 是观测间隔，minimum_coverage 控制最少共同有效面积比例。
     if size_m <= 0 or not 0 <= minimum_coverage <= 1:
         raise ValueError("Invalid grid size or coverage.")
     xmin, ymin, xmax, ymax = study.bounds
@@ -189,6 +205,8 @@ def make_grid(study, observed, transitions, size_m, years, minimum_coverage, crs
                 elif part.change_id == 3:
                     lost += geom.intersection(part.geometry).area
             records.append({
+                # area_m2 指格网裁至研究区后的面积，common_m2 是其中观测有效的部分。
+                # ueii 使用净增面积 / (格网研究区内面积 × 年数) × 100，单位为 %/年。
                 "grid_id": f"{row}_{col}", "geometry": geom,
                 "area_m2": geom.area, "common_m2": common_area,
                 "coverage": common_area / geom.area,
@@ -282,6 +300,8 @@ def zonal_factors(grid, arrays, transform, common, minimum_coverage=0.8):
         out_shape=common.shape, transform=transform, fill=0, dtype="int32",
     )
     labels = ids[common]
+    # counts 按格统计共同有效像元，valid_counts 再约束当前因子有数值，均值按后者计算。
+    # 因子覆盖不足时该格该因子写 NaN，后续探测器可统一确定共同样本。
     counts = np.bincount(labels, minlength=len(grid) + 1)[1:]
     for name, data in arrays.items():
         finite = common & np.isfinite(data)

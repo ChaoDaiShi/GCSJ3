@@ -1,32 +1,36 @@
-# First-release contract v1. Scientific settings, not machine-specific paths.
-# No executable reads this file yet.
-schema_version = 1
-project_slug = "rs-urban-expansion"
+# 当前交付基线：四类、19 维；与优化版 xindu_f22_v1 分开。
+# 本机路径由 .env 管理。
+schema_version = 1                              # 项目配置的结构版本。
+project_slug = "rs-urban-expansion"             # 扩张项目的程序标识。
+feature_schema_id = "xindu_baseline_f19_v1"     # 锁定原交付基线的 19 波段名称与顺序。
 study_area = "成都市新都区"
-years = [1992, 2021]
-boundary_reference_year = 2021
-expected_township_count = 9
-target_crs = "EPSG:32648"
-analysis_resolution_m = 30
-display_resolution_m = 15
-float_nodata = -9999.0
-class_nodata = 0
-mask_nodata = 255
-random_seed = 42
+years = [1992, 2021]                          # 按顺序记录两期观测年份。
+boundary_reference_year = 2021                 # 两期统计统一采用的行政边界年份。
+expected_township_count = 9                    # 用于核对行政区划图层的街镇数。
+target_crs = "EPSG:32648"                     # WGS 84 / UTM 48N，坐标单位为米。
+analysis_resolution_m = 30                     # 双期分类与扩张统计采用的像元边长。
+display_resolution_m = 15                      # 2021 年融合展示网格的像元边长。
+float_nodata = -9999.0                         # 反射率和特征栅格的浮点缺测码。
+class_nodata = 0                               # 土地类别图和变化图的无效编码。
+mask_nodata = 255                              # 有效性掩膜的区外编码，0 表示区内缺测，1 表示有效。
+random_seed = 42                              # 复现抽样划分与模型拟合的随机种子。
 
 [imagery]
 requested_date_1992 = "1992-08-16"
 requested_date_2021 = "2021-02-05"
-date_policy = "keep_requested_unless_teacher_approves_change"
-surface_reflectance_scale = 0.0000275
-surface_reflectance_offset = -0.2
-band_order = ["blue", "green", "red", "nir", "swir1", "swir2"]
-landsat5_bands = [1, 2, 3, 4, 5, 7]
-landsat8_bands = [2, 3, 4, 5, 6, 7]
-pan_rgb_bands = [4, 3, 2]
-pan_band = 8
-reflectance_resampling = "bilinear"
-categorical_resampling = "nearest"
+observed_date_1992 = "1992-08-16"
+observed_date_2021 = "2021-07-31"
+# requested 保留原方案要求；observed 记录实际交付。使用交付成果不代表原始影像已入库。
+date_policy = "delivery_observation_dates_recorded_separately"
+surface_reflectance_scale = 0.0000275          # Landsat Level 2 整型值缩放因子。
+surface_reflectance_offset = -0.2              # 缩放之后加的偏移量，二者一起还原反射率。
+band_order = ["blue", "green", "red", "nir", "swir1", "swir2"]  # 两代传感器统一的物理波段顺序。
+landsat5_bands = [1, 2, 3, 4, 5, 7]            # Landsat 5 TM 中与波段顺序对应的编号。
+landsat8_bands = [2, 3, 4, 5, 6, 7]            # Landsat 8 OLI 中与波段顺序对应的编号。
+pan_rgb_bands = [4, 3, 2]                      # Landsat 8 自然彩色融合使用的红、绿、蓝源波段。
+pan_band = 8                                  # Landsat 8 全色源波段。
+reflectance_resampling = "bilinear"           # 连续反射率重采样方法。
+categorical_resampling = "nearest"            # 掩膜与类别重采样方法，保留离散值。
 
 [features]
 # 分类实际使用的特征列（顺序必须与 [feature_stack].order 及特征栅格波段顺序一致）
@@ -37,13 +41,14 @@ order = [
 
 [feature_stack]
 # 01_preprocess --step features 生成的特征堆栈顺序（A 模块交付物）
-# 说明：地形三项（elevation/slope/twi）在 2021 年成为空间位置代理、导致城镇类 F1 崩溃，
-# 默认不参与分类；如需复现实验，把它们追加到本列表末尾即可（DEM 已在 dem_path 配置）。
+# 2026-11-18 接入的真实交付栈为 19 维，按原始 band descriptions 保留。
+# 此前冬季/自动样本中的地形结论不泛化到当前夏季/人工样本；本次不重训选特征。
+# dem_path 只约定未来输入位置，不表示 DEM 已就位。优化版 22 维还包含其他变量。
 order = [
     "blue", "green", "red", "nir", "swir1", "swir2", "ndvi", "savi", "mndwi", "ndbi", "ui", "bsi", "ibi",
     "nir_mean", "nir_std", "red_mean", "red_std", "swir1_mean", "swir1_std",
 ]
-texture_window = 5
+texture_window = 5  # NIR、Red、SWIR1 局部均值和标准差采用的方形窗口边长，单位为像元。
 # DEM 平滑窗口：ASTER GDEM 在 30m 尺度噪声会主导坡度，5 表示 5×5 均值滤波；设为 1 即用原始 DEM
 dem_smooth_window = 5
 # TWI 汇流窗口外扩的像元数（67 像元 ≈ 2 km），减少边界汇水缺失
@@ -51,10 +56,10 @@ twi_buffer_cells = 67
 dem_path = "raw/dem/xindu_dem_mosaic_30m.tif"
 
 [sampling]
-split_group = "group_id"
-holdout_fraction = 0.25
-minimum_labeled_groups_per_class = 8
-minimum_holdout_groups_per_class = 2
+split_group = "group_id"                       # 同一空间组整体划入训练或留出。
+holdout_fraction = 0.25                         # 基线留出空间组的目标比例。
+minimum_labeled_groups_per_class = 8            # 各地类需有的最少已标注空间组数。
+minimum_holdout_groups_per_class = 2             # 各地类留出侧的最少空间组数。
 
 # 像元纯度过滤：在人工多边形内部再按光谱一致性剔除混合像元。
 # 背景：人工面偏大时会混入其他地物（城镇面含绿地），导致类间混淆、建成区高估。
@@ -75,26 +80,26 @@ enabled = true
 "4" = { ndvi = [-1.0, 0.45], mndwi = [0.0, 1.0] }
 
 [model]
-algorithm = "random_forest"
-n_estimators = 300
-min_samples_leaf = 2
-max_features = "sqrt"
-class_weight = "balanced_subsample"
-n_jobs = -1
+algorithm = "random_forest"                     # 交付基线采用像元级随机森林。
+n_estimators = 300                             # 森林中决策树的数量。
+min_samples_leaf = 2                           # 每棵树的叶节点至少包含的训练样本数。
+max_features = "sqrt"                          # 每次分裂考虑约 sqrt(特征总数) 个候选特征。
+class_weight = "balanced_subsample"            # 按每棵树抽样得到的类别频数计算均衡权重。
+n_jobs = -1                                    # 使用全部可用 CPU 核心并行训练和预测。
 
 [postprocess]
-sieve_threshold_pixels = 4
-connectivity = 8
+sieve_threshold_pixels = 4                      # 去除小于此像元数的连通斑块。
+connectivity = 8                                # 邻接范围包含上下左右和四个对角。
 
 [evaluation]
-overall_accuracy_strictly_greater_than = 0.75
-built_up_f1_target = 0.75
-class_order = [1, 2, 3, 4]
+overall_accuracy_strictly_greater_than = 0.75    # 总体精度须严格大于 75%。
+built_up_f1_target = 0.75                       # 单独记录建设用地类的 F1 目标。
+class_order = [1, 2, 3, 4]                      # 评价矩阵及逐类结果采用的固定顺序。
 
 [analysis]
-elapsed_years = 29
-comparison_mask = "intersection_of_valid_pixels"
-area_unit = "km2"
+elapsed_years = 29                               # 2021 减 1992，用于将累计变化换算为年均值。
+comparison_mask = "intersection_of_valid_pixels"  # 只在两个年份均有效的范围统计变化。
+area_unit = "km2"                                # 街镇扩张表的面积单位。
 
 [[classes]]
 code = 1

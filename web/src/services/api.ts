@@ -34,6 +34,10 @@ export async function getResourceEnvelope<T>(path: string, signal?: AbortSignal)
   return getJson<ApiEnvelope<T>>(path, signal)
 }
 
+export function resourceUrl(path: string) {
+  return new URL(path.replace(/^\/+/, ''), getApiBase()).href
+}
+
 async function getJson<T>(path: string, signal?: AbortSignal, root = false): Promise<T> {
   const base = getApiBase()
   const url = root ? new URL(path, base) : new URL(path.replace(/^\/+/, ''), base)

@@ -1,10 +1,10 @@
 {
   "schema_version": "1.0",
-  "build_id": "build_20261110_110857",
+  "build_id": "build_20261118_191952",
   "project": "xindu_1992_2021.qgz",
-  "mode": "development",
+  "mode": "release",
   "target_crs": "EPSG:32648",
-  "config_sha256": "a1fab847f0e1df17a1d883d6379cfb224e88d42c531326f3afa98e44dc5c52d0",
+  "config_sha256": "52c79da6f8606a24a67dd518245fdbcbd6e27b7a11fd097cbf624fb3f790c273",
   "qgis_version": "3.44 LTR",
   "layers": [
     {
@@ -74,7 +74,7 @@
       "logical_id": "change_vector",
       "provider": "ogr",
       "relative_uri": "../outputs/vectors/change/urban_change.gpkg",
-      "sha256": "67a002bdcce3d7b641184d70e9f3cf12980243617ecdd551d3a04648711e76b6",
+      "sha256": "6ea42e933cfb0ace86229f5b1f4bf194e9b23263d36f6421d4ac78330f3e48ac",
       "style": "qgis/styles/change_4class.qml"
     },
     {
@@ -99,5 +99,5 @@
     "township_change"
   ],
   "status": "PASSED",
-  "timestamp": "2026-11-10T11:08:57.139106"
+  "timestamp": "2026-11-18T19:19:52.233638"
 }

@@ -55,6 +55,7 @@ htmlcov/
 Thumbs.db
 Desktop.ini
 *.log
+catboost_info/
 
 # QGIS local symbology database
 /symbology-style.db

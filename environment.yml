@@ -1,19 +1,26 @@
-# Dependency declaration only. Not installed or solver-verified in this initialization.
-name: rs-city
+# Native GIS/CRF binaries are installed together from conda-forge.
+# Create at the project-local F: prefix with setup-environment.ps1.
+name: gcsj3
 channels:
   - conda-forge
   - nodefaults
 dependencies:
   - python=3.11
-  - gdal
-  - rasterio
-  - numpy
-  - pandas
-  - geopandas
-  - shapely
-  - scikit-learn
-  - scipy
-  - matplotlib
-  - joblib
-  - python-dotenv
-  - pytest
+  - gdal=3.12.3
+  - rasterio=1.4.4
+  - numpy>=2.0,<3
+  - pandas>=2.2
+  - geopandas>=1.0
+  - shapely>=2.0
+  - scikit-learn>=1.5
+  - scipy>=1.13
+  - matplotlib>=3.9
+  - joblib>=1.4
+  - python-dotenv>=1.0
+  - scikit-image>=0.24
+  - lightgbm>=4.0
+  - catboost>=1.2
+  - numba>=0.61
+  - pydensecrf=1.0rc3
+  - pytest>=8.0
+  - pip

@@ -1,39 +1,109 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { Eye, EyeOff, Layers3, Map as MapIcon, RotateCcw, SlidersHorizontal } from '@lucide/vue'
+import { computed, ref, watch } from 'vue'
+import { Layers3, RotateCcw } from '@lucide/vue'
 import MapCanvas from '../components/MapCanvas.vue'
 import { useReleaseStore } from '../stores/release'
+import { getResourceEnvelope, resourceUrl } from '../services/api'
+import type { MapLayerIndex, MapOverlay } from '../types/api'
 
 const release = useReleaseStore()
-const selectedYear = ref(2021)
-const visible = ref<Record<string, boolean>>({ boundary: true, classification: true, change: false })
-const layers = computed(() => release.manifest?.resources?.layers?.status === 'ready')
-function toggle(key: string) { visible.value[key] = !visible.value[key] }
+const year = ref(2021)
+const study = ref(true)
+const townships = ref(true)
+const rivers = ref(false)
+const rasterVisible = ref(true)
+const index = ref<MapLayerIndex | null>(null)
+const vectors = ref<Record<string, GeoJSON.FeatureCollection>>({})
+const error = ref('')
+const loading = ref(false)
+watch(() => [release.manifest?.resources.layers?.path, release.manifest?.run_id, release.apiBase] as const,
+  async ([path, run], _, onCleanup) => {
+    index.value = null
+    vectors.value = {}
+    error.value = ''
+    loading.value = Boolean(path)
+    if (!path) return
+    const request = new AbortController()
+    onCleanup(() => request.abort())
+    try {
+      const result = await getResourceEnvelope<MapLayerIndex>(path, request.signal)
+      if (result.run_id !== run) throw new Error('图层索引批次不匹配')
+      const entries = await Promise.all(result.data.layers
+        .filter(layer => layer.kind === 'geojson' && layer.ref.status === 'ready' && layer.ref.path)
+        .map(async layer => {
+          const response = await fetch(resourceUrl(layer.ref.path!), { signal: request.signal })
+          if (!response.ok) throw new Error(`图层无法载入：${layer.title}`)
+          return [layer.layer_id, await response.json()] as const
+        }))
+      if (!request.signal.aborted) {
+        vectors.value = Object.fromEntries(entries)
+        index.value = result.data
+      }
+    } catch {
+      if (!request.signal.aborted) error.value = '读取地图成果失败，可刷新后重试。'
+    } finally {
+      if (!request.signal.aborted) loading.value = false
+    }
+  }, { immediate: true })
+
+const boundary = computed(() => index.value?.layers.find(layer => layer.layer_id === 'study_area'))
+const current = computed(() => index.value?.layers.find(layer =>
+  layer.layer_id === (year.value ? `lulc_${year.value}_30m` : 'urban_change_30m')))
+const legend = computed(() => year.value ? index.value?.class_legend : index.value?.change_legend)
+const overlays = computed<MapOverlay[]>(() => {
+  const active: MapOverlay[] = []
+  const raster = current.value
+  if (rasterVisible.value && raster?.ref.path) active.push({
+    id: raster.layer_id, bounds: raster.bounds_lonlat, image: resourceUrl(raster.ref.path),
+  })
+  const shown = { study_area: study.value, townships: townships.value, waterways: rivers.value } as Record<string, boolean>
+  for (const layer of index.value?.layers || []) {
+    const geometry = vectors.value[layer.layer_id]
+    if (shown[layer.layer_id] && geometry) active.push({ id: layer.layer_id, bounds: layer.bounds_lonlat, geometry })
+  }
+  return active
+})
+function reset() {
+  year.value = 2021
+  study.value = true
+  townships.value = true
+  rivers.value = false
+  rasterVisible.value = true
+}
 </script>
 
 <template>
   <div class="map-page">
     <div class="map-toolbar">
       <div><div class="eyebrow"><span class="eyebrow-line"></span>空间分析 / 地图浏览</div><h1>时空地图</h1></div>
-      <div class="map-toolbar-actions"><div class="segmented"><button :class="{ selected: selectedYear === 1992 }" @click="selectedYear = 1992">1992</button><button :class="{ selected: selectedYear === 2021 }" @click="selectedYear = 2021">2021</button><button :class="{ selected: selectedYear === 0 }" @click="selectedYear = 0">变化</button></div><button class="icon-button" title="重置图层" aria-label="重置图层" @click="visible = { boundary: true, classification: true, change: false }"><RotateCcw :size="17" /></button></div>
+      <div class="map-toolbar-actions">
+        <div class="segmented" aria-label="观测时期">
+          <button v-for="item in [1992, 2021, 0]" :key="item" :class="{ selected: year === item }" :aria-pressed="year === item" @click="year = item">{{ item || '变化' }}</button>
+        </div>
+        <button class="icon-button" title="重置图层" aria-label="重置图层" @click="reset"><RotateCcw :size="17" /></button>
+      </div>
     </div>
     <div class="map-workspace">
-      <section class="map-main"><MapCanvas />
-        <div class="map-data-notice"><span class="notice-icon"><Layers3 :size="16" /></span><div><strong>{{ layers ? '图层清单已就绪' : '专题图层尚未发布' }}</strong><small>{{ layers ? '当前批次图层按接口清单加载' : '当前显示区位底图，非研究区边界或分类结果' }}</small></div><span class="notice-version">{{ release.manifest?.run_id || 'NO RELEASE' }}</span></div>
+      <section class="map-main"><MapCanvas :overlays="overlays" :study-bounds="boundary?.bounds_lonlat" />
+        <div class="map-data-notice">
+          <span class="notice-icon"><Layers3 :size="16" /></span>
+          <div><strong>{{ error || current?.title || (loading ? '正在读取成果图层' : '暂无成果图层') }}</strong><small>{{ index ? '显示优化版 30 m 成果' : '区位底图' }}</small></div>
+        </div>
       </section>
       <aside class="layer-drawer">
-        <div class="drawer-heading"><div><span class="section-kicker">地图内容</span><h2>图层控制</h2></div><button class="icon-button" title="图层筛选" aria-label="图层筛选"><SlidersHorizontal :size="16" /></button></div>
-        <div class="drawer-group"><span class="drawer-group-title">基础图层</span>
-          <div class="layer-row"><span class="layer-swatch basemap-swatch"><MapIcon :size="14" /></span><span class="layer-name"><b>区位底图</b><small>OpenStreetMap</small></span><span class="layer-active">底图</span></div>
+        <div class="drawer-heading"><div><span class="section-kicker">地图内容</span><h2>图层控制</h2></div></div>
+        <fieldset class="drawer-group topic-layer-list" :disabled="!index">
+          <legend class="drawer-group-title">研究成果</legend>
+          <label><input v-model="rasterVisible" type="checkbox"> {{ year ? `${year} 年分类图` : '建设用地变化图' }}</label>
+          <label><input v-model="study" type="checkbox"> 研究区边界</label>
+          <label><input v-model="townships" type="checkbox"> 九街镇边界</label>
+          <label><input v-model="rivers" type="checkbox"> HydroRIVERS 河网</label>
+        </fieldset>
+        <div v-if="legend && rasterVisible" class="legend-box">
+          <span class="drawer-group-title">{{ year ? '分类图例' : '变化图例' }}</span>
+          <div v-for="entry in legend" :key="entry.code" class="legend-row"><i class="legend-color" :style="{ background: entry.color }"></i><span>{{ entry.label }}</span></div>
         </div>
-        <div class="drawer-group"><span class="drawer-group-title">研究成果</span>
-          <button class="layer-row layer-toggle" @click="toggle('boundary')"><span class="layer-swatch boundary-swatch"></span><span class="layer-name"><b>研究区边界</b><small>2021 统一边界</small></span><component :is="visible.boundary ? Eye : EyeOff" :size="16" class="toggle-eye" /></button>
-          <button class="layer-row layer-toggle" @click="toggle('classification')"><span class="layer-swatch class-swatch"></span><span class="layer-name"><b>{{ selectedYear || 2021 }} 年分类图</b><small>四类 · 30 m</small></span><component :is="visible.classification ? Eye : EyeOff" :size="16" class="toggle-eye" /></button>
-          <button class="layer-row layer-toggle" @click="toggle('change')"><span class="layer-swatch change-swatch"></span><span class="layer-name"><b>建设变化图</b><small>共同有效网格</small></span><component :is="visible.change ? Eye : EyeOff" :size="16" class="toggle-eye" /></button>
-          <p class="drawer-empty">图层可见性为界面预览。发布清单就绪后将读取批次内真实图层。</p>
-        </div>
-        <div class="legend-box"><span class="drawer-group-title">分类图例 · {{ selectedYear || '变化' }}</span><template v-if="selectedYear !== 0"><div class="legend-row"><i class="legend-color urban"></i><span>城镇及建设用地</span><em>01</em></div><div class="legend-row"><i class="legend-color crop"></i><span>耕地</span><em>02</em></div><div class="legend-row"><i class="legend-color vegetation"></i><span>林草植被</span><em>03</em></div><div class="legend-row"><i class="legend-color water"></i><span>水体</span><em>04</em></div></template><template v-else><div class="legend-row"><i class="legend-color urban"></i><span>持续建设</span><em>01</em></div><div class="legend-row"><i class="legend-color added"></i><span>新增建设</span><em>02</em></div><div class="legend-row"><i class="legend-color lost"></i><span>减少建设</span><em>03</em></div><div class="legend-row"><i class="legend-color stable"></i><span>持续非建设</span><em>04</em></div></template><small class="legend-unavailable">接口默认图例 · 图层未加载</small></div>
-        <div class="drawer-bottom"><span>坐标显示</span><strong>WGS 84 · EPSG:4326</strong></div>
+        <div class="drawer-bottom"><span>网页地图</span><strong>Web Mercator</strong></div>
       </aside>
     </div>
   </div>

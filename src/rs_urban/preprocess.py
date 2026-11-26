@@ -1232,6 +1232,7 @@ def _compute_twi(
     downstream = _d8_downstream(filled, valid)
     accumulation = _flow_accumulation(downstream, filled, valid)
 
+    # 梯度由高程差除以米制像元间距得到，坡角取 arctan；tan_beta 下限避免近水平处除以零。
     safe_dem = np.where(valid, dem, np.nan)
     grad_y, grad_x = np.gradient(safe_dem, cell_size, cell_size)
     slope_rad = np.arctan(np.hypot(grad_x, grad_y))
@@ -1239,6 +1240,7 @@ def _compute_twi(
 
     specific_area = accumulation * cell_size  # 单位面积 m²/m
     with np.errstate(divide="ignore", invalid="ignore"):
+        # TWI = ln(单位等高线长度的上游汇流面积 / 坡度正切)。值较高代表相对容易积水。
         twi = np.log(specific_area / tan_beta)
 
     return np.where(valid & np.isfinite(twi), twi, nodata).astype(np.float32)
@@ -1262,6 +1264,9 @@ def _compute_terrain_arrays(
     Returns:
         tuple: (dem, slope, twi, dem_valid)
     """
+    # dst_transform/dst_crs 定义目标网格位置和投影，height/width 是行列数。
+    # dem_smooth_window 是高程平滑核宽，twi_buffer_cells 是汇流计算的外扩宽度，单位均为像元。
+    # 返回高程、坡度、TWI 和原始重投影高程的有效性掩膜，共用相同的行列索引。
     res_x = abs(dst_transform.a)
     res_y = abs(dst_transform.e)
 
@@ -1286,6 +1291,7 @@ def _compute_terrain_arrays(
     slope = np.degrees(np.arctan(np.hypot(grad_x, grad_y))).astype(np.float32)
     slope = np.where(dem_valid, slope, float_nodata).astype(np.float32)
 
+    # 平移新网格左上角并扩大行列尺寸，使研究区外的上游地形也参与汇流，随后裁回原网格。
     pad_transform = dst_transform @ Affine.translation(-twi_buffer_cells, -twi_buffer_cells)
     pad_h = height + 2 * twi_buffer_cells
     pad_w = width + 2 * twi_buffer_cells

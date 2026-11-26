@@ -35,12 +35,12 @@ const selectedMethods = computed(() => [baseline.value, optimized.value])
 const publishedComparison = computed(() => selectedMethods.value.some((method) => method?.source))
 const profiles = [
   { id: 'baseline' as const, label: '原有分析', model: '随机森林 RF', detail: '光谱指数分类与街镇扩张统计' },
-  { id: 'optimized' as const, label: '文档方案', model: 'OBIA + Stacking', detail: '特征增强、集成分类与多维空间分析' },
+  { id: 'optimized' as const, label: '优化方案', model: 'SLIC + Stacking + DenseCRF', detail: '对象分割、集成分类与空间后处理' },
 ]
 const steps = [
-  { label: '特征构建', baseline: '6 个反射率波段 + NDVI、NDBI、MNDWI、BSI，共 10 维', optimized: '在原有特征上增加 UI、SAVI 与 5×5 GLCM 纹理，记录实际特征维数' },
+  { label: '特征构建', baseline: '反射率、光谱指数与局部纹理，共 19 维', optimized: '反射率、指数、GLCM、近红外统计、地形与河距，共 22 维' },
   { label: '分类模型', baseline: '分年份训练随机森林，按像元分类', optimized: '对象分割与 RF、LightGBM、CatBoost 集成，使用逻辑回归融合' },
-  { label: '空间后处理', baseline: 'GDAL Sieve 去除小斑块，保留原始与最终分类', optimized: '按实验配置执行空间平滑，并分别评价处理前后结果' },
+  { label: '空间后处理', baseline: 'GDAL Sieve 去除小斑块，保留原始与最终分类', optimized: '使用 DenseCRF 调整邻近像元标签，并分别评价处理前后结果' },
   { label: '扩张统计', baseline: '共同有效范围内的新增、减少、净变化与年均强度', optimized: '保留同口径统计，增加填充式、边缘式、飞地式扩张与景观指标' },
   { label: '空间解释', baseline: '比较区级与九街镇的面积和扩张强度', optimized: '叠加地形、水系、交通和规划因子，计算 GeoDetector q 值与交互作用' },
 ]
@@ -83,7 +83,7 @@ function result(id: MethodId) { return id === 'baseline' ? baseline.value : opti
 function accuracy(method: MethodResult | undefined) { return method?.accuracy.find((item) => item.year === year.value) }
 function methodLabel(id: MethodId) {
   return publishedComparison.value ? result(id)?.model_name || (id === 'baseline' ? '方案 A' : '方案 B')
-    : id === 'baseline' ? '原有分析' : '文档方案'
+    : id === 'baseline' ? '原有分析' : '优化方案'
 }
 function confusionHeaders(method: MethodResult | undefined) {
   const score = accuracy(method)
@@ -214,6 +214,11 @@ function exportCsv() {
       </template>
 
       <template v-else-if="activeTab === 'expansion'">
+        <div v-if="baseline?.expansion && optimized?.expansion" class="data-summary">
+          <div><span>{{ methodLabel('baseline') }}区级净增</span><strong>{{ number(baseline.expansion.district.net_km2, 2) }}<small> km²</small></strong></div>
+          <div><span>{{ methodLabel('optimized') }}区级净增</span><strong>{{ number(optimized.expansion.district.net_km2, 2) }}<small> km²</small></strong></div>
+          <div v-if="expansionComparable"><span>区级净增差值</span><strong>{{ delta(difference(baseline.expansion.district.net_km2, optimized.expansion.district.net_km2), 2) }}<small> km²</small></strong></div>
+        </div>
         <div class="comparison-section-heading"><h2>同一街镇的扩张差异</h2><div class="comparison-actions"><select v-model="metric" aria-label="扩张指标"><option value="net_km2">净变化面积</option><option value="added_km2">新增建设面积</option><option value="lost_km2">减少建设面积</option><option value="annual_intensity_pct">年均扩张强度</option></select><button class="icon-button" title="导出当前对比 CSV" aria-label="导出当前对比 CSV" :disabled="!townshipRows.length" @click="exportCsv"><Download :size="17" /></button></div></div>
         <div v-if="selectedMethods.some((method) => method?.expansion?.townships.length)" class="comparison-actions township-filters">
           <input v-model="townshipQuery" type="search" aria-label="搜索街镇" placeholder="按街镇名称或编码搜索" />

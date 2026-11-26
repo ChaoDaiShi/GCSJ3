@@ -1,5 +1,19 @@
 # 数据目录
 
+## 2026-11-19 公开源与完整特征
+
+已下载并校验两个 Copernicus GLO-30 瓦片和 HydroRIVERS 亚洲原包，原件位于 `raw/dem/copernicus_glo30_2021/` 与 `raw/drivers/hydrorivers_v10_as/`，来源登记为 `catalog/terrain_hydro_sources.csv`。投影、拼接后的处理件位于 `processed/ancillary/`。
+
+三个网格的完整 `processed/optimized_classification/{year}/{resolution}m/{features.tif,valid_features.tif,features.json}` 已生成并通过 22 维输入检查；原 18/19 维与冻结样本未变。它们共用公开静态参考地形/河网，未核实为各期同年实测；15 m 重采样不增加独立地形分辨率。详见 [来源与实测](../docs/16-terrain-hydro-sources.md)。下方日期更早的条目为阶段记录。
+
+## 2026-11-18 当前本机接入状态
+
+后续已生成优化版前三个网格的 `spectral_texture18.tif`、对应有效掩膜和来源/缺项 JSON，位于 `processed/optimized_classification/{year}/{resolution}m/`。仍缺高程、坡度、TWI、河距四项，未生成完整 22 维交接；15 m 融合来源待原件核验。计算和环境说明见 [独立环境文档](../docs/14-project-environment.md)。
+
+补充交付已作为工作副本接入本项目：两期处理后 SR、19 维特征、45/44 个标注面、9 街镇边界及分类变化成果已就位，冻结分组已复用并恢复留出像元表。实际观测日期为 1992-08-16 和 2021-07-31。详见 [接入说明](../docs/13-delivery-integration.md) 与 [当前缺口](../reports/data/data_gaps.md)。
+
+下方 2026-11-05 及更早内容是历史整理记录，含其他机器的路径和当时状态，不能作为当前 F 盘原始 L2 已入库的证据。当前本机仍缺原始 L2/QA/MTL、模型、raw 分类、优化版 22 维交接和独立外部验证。原始交付副本位于 `F:/rs-data/xindu/deliveries/2026-11-18/`。
+
 原始遥感数据放 `raw/landsat/`，行政边界放 `raw/boundaries/`，参考地图放 `raw/reference_maps/`，标注样本放 `samples/`。已提供的数据和仍缺少的正式输入见下方整理记录。
 
 **动手前先读[数据文件使用规范与回退手册](../docs/08-data-usage-and-rollback.md)**：含本机数据现状（两期 L2 影像已入库、2021 年正式县界与街镇面仍缺）、解压与登记步骤、常见错误处置和三级回退方法。

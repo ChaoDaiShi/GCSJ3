@@ -412,3 +412,23 @@ h1, h2, p { margin-top: 0; }
   .topbar { padding: 0 10px; }
   .page-wrap { padding-right: 11px; padding-left: 11px; }
 }
+.topic-content { padding: 18px; }
+.topic-content h2 { margin: 6px 0 8px; font-size: 17px; }
+.topic-content h3 { margin: 18px 0 8px; font-size: 14px; }
+.topic-controls { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin: 4px 0 16px; }
+.topic-controls label { display: flex; align-items: center; gap: 7px; font-size: 12px; }
+.topic-controls select { color: inherit; background: white; border: 1px solid #d6ddd6; border-radius: 5px; padding: 6px; font: inherit; }
+.topic-note { font-size: 12px; color: #505f57; line-height: 1.6; margin: 8px 0 12px; }
+.topic-controls .segmented button { min-height: 33px; font-size: 12px; }
+.topic-content .data-table th { font-size: 12px; color: #526258; }
+.topic-content .data-table td { font-size: 12px; color: #303f34; }
+.topic-matrix td, .topic-matrix th { font-variant-numeric: tabular-nums; }
+.topic-content meter { width: 72px; margin-right: 4px; accent-color: #287c61; }
+.topic-layer-list { display: grid; gap: 10px; border: 0; min-width: 0; }
+.topic-layer-list label { font-size: 12px; display: flex; gap: 7px; align-items: center; }
+.topic-layer-list input { accent-color: #287c61; }
+.policy-events { list-style: none; padding: 0; }
+.policy-events li { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 12px; padding: 10px 0 14px; border-bottom: 1px solid #e6ece7; }
+.policy-events time { font-size: 13px; color: #287c61; font-weight: 600; }
+.policy-events h3 { margin-top: 0; }
+.policy-events p { font-size: 12px; line-height: 1.6; }

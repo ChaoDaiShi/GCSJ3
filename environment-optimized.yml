@@ -1,0 +1,27 @@
+# 新都区四类优化分类环境依赖清单 (environment-optimized.yml)
+# 对应阶段: xindu_optimized_4class 并发开发与实景运行
+# 声明 Python 3.11 及全部离线依赖 (科学计算、地理空间、机器学习、CRF 后处理)
+name: gcsj3
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.11
+  - gdal=3.12.3
+  - rasterio=1.4.4
+  - numpy>=1.24
+  - pandas>=2.0
+  - geopandas>=0.14
+  - shapely>=2.0
+  - scikit-learn>=1.3
+  - scipy>=1.11
+  - matplotlib>=3.8
+  - joblib>=1.3
+  - scikit-image>=0.22
+  - lightgbm>=4.0
+  - catboost>=1.2
+  - numba>=0.61
+  - pydensecrf=1.0rc3
+  - python-dotenv>=1.0
+  - pytest>=8.0
+  - pip

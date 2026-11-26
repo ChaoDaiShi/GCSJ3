@@ -66,21 +66,21 @@ CHANGE_COLORMAP = {
 
 # 输出统计 CSV 表格的标准字段顺序
 TABLE_FIELDNAMES = [
-    "unit_id",
-    "name",
-    "unit_type",
-    "boundary_year",
-    "total_area_km2",
-    "comparable_area_km2",
-    "valid_ratio",
-    "built_1992_km2",
-    "built_2021_km2",
-    "persistent_km2",
-    "added_km2",
-    "lost_km2",
-    "net_km2",
-    "annual_net_km2",
-    "annual_intensity_pct",
+    "unit_id",  # 行政单元标识，用于和地图图层关联。
+    "name",  # 行政单元中文名。
+    "unit_type",  # 区级、街道或镇等行政单元类型。
+    "boundary_year",  # 两期统计共同采用的行政边界年份。
+    "total_area_km2",  # 法定边界内总面积。
+    "comparable_area_km2",  # 法定边界内两期均有有效观测的面积。
+    "valid_ratio",  # 共同有效面积 / 辖区总面积，取值 0–1。
+    "built_1992_km2",  # 期初建设用地面积，即持续建设加后续转出的部分。
+    "built_2021_km2",  # 期末建设用地面积，即持续建设加期间新增的部分。
+    "persistent_km2",  # 两期都是建设用地的面积。
+    "added_km2",  # 由非建设转为建设的面积。
+    "lost_km2",  # 由建设转为非建设的面积。
+    "net_km2",  # 新增面积减转出面积，可为负。
+    "annual_net_km2",  # 净增面积 / 两期相隔年数，单位 km²/年。
+    "annual_intensity_pct",  # 年均净增面积 / 辖区总面积 × 100，单位 %/年。
 ]
 
 
@@ -368,6 +368,8 @@ def calculate_change_statistics(
     t_net_sum = sum(r["net_km2"] for r in township_rows if r["net_km2"] != "")
 
     tolerance_km2 = max(1e-6, district_total_area_km2 * 1e-6)
+    # 面积容差下限为 1e-6 km²，同时随全区总面积按百万分之一放大。
+    # 可比面积与净增面积的街镇合计须分别与区级结果闭合。
     discrepancy_comp_km2 = abs(t_comp_sum - dist_comp_km2)
     discrepancy_net_km2 = abs(t_net_sum - dist_net_km2)
     is_balanced = (discrepancy_comp_km2 <= tolerance_km2) and (discrepancy_net_km2 <= tolerance_km2)

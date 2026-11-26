@@ -1,14 +1,26 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarDays, Check, Clock3, Database, Focus, GitCompareArrows, Layers3, Radio, ScanLine, ShieldAlert } from '@lucide/vue'
 import MapCanvas from '../components/MapCanvas.vue'
 import { useReleaseStore } from '../stores/release'
+import { getResource } from '../services/api'
+import type { ExpansionData } from '../types/api'
 
 const release = useReleaseStore()
 const manifest = computed(() => release.manifest)
 const published = computed(() => manifest.value?.release_state === 'published')
-const district = computed(() => manifest.value?.resources?.expansion?.status === 'ready')
+const expansion = computed(() => manifest.value?.resources?.expansion)
+const district = ref<ExpansionData['district'] | null>(null)
+watch(expansion, async (resource, _, onCleanup) => {
+  district.value = null
+  if (resource?.status !== 'ready' || !resource.path) return
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  district.value = await getResource<ExpansionData>(resource.path, request.signal)
+    .then(data => request.signal.aborted ? null : data.district)
+    .catch(() => null)
+}, { immediate: true })
 </script>
 
 <template>
@@ -54,7 +66,8 @@ const district = computed(() => manifest.value?.resources?.expansion?.status ===
         <div class="map-frame"><MapCanvas compact /></div>
         <div class="map-caption">
           <div class="map-caption-label"><span class="map-caption-dot"></span><span>成都市新都区</span><small>范围示意底图</small></div>
-          <span class="map-caption-note">行政边界待正式成果发布</span>
+          <RouterLink v-if="manifest?.resources.layers?.status === 'ready'" to="/map" class="text-link">查看研究区边界与分类图 <ArrowRight :size="13" /></RouterLink>
+          <span v-else class="map-caption-note">行政边界待接入</span>
         </div>
       </article>
 
@@ -85,11 +98,11 @@ const district = computed(() => manifest.value?.resources?.expansion?.status ===
           <div class="chart-y" aria-hidden="true"></div>
           <div class="chart-main">
             <div class="chart-gridline grid-top"></div><div class="chart-gridline grid-mid"></div><div class="chart-gridline grid-bottom"></div>
-            <div class="chart-empty"><span class="chart-empty-symbol">--</span><span>等待街镇扩张统计</span></div>
+            <div class="chart-empty"><span class="chart-empty-symbol">{{ district ? '30 m' : '—' }}</span><span>{{ district ? '优化方案 · 30 m 扩张统计' : '等待街镇扩张统计' }}</span></div>
             <div class="chart-x"><span>1992</span><span>2021</span></div>
           </div>
         </div>
-        <div class="analysis-foot"><span>区级净增</span><strong>{{ district ? '读取中' : '—' }} <small>km²</small></strong><span class="foot-state"><ArrowUpRight :size="13" />待数据发布</span></div>
+        <div class="analysis-foot"><span>区级净增</span><strong>{{ district?.net_km2?.toFixed(2) ?? '—' }} <small>km²</small></strong><span class="foot-state"><ArrowUpRight :size="13" />{{ district ? '本地实景对照批次' : '待数据接入' }}</span></div>
       </article>
 
       <article class="timeline-panel">

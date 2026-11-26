@@ -58,14 +58,17 @@ def grouped_folds(y, groups, folds: int, seed: int):
 
 
 def build_model(method: str, config: dict, settings: dict, splits):
+    # B 模块像元实验，与优化版超像素对象分类是两条路线。
+    # config 是项目配置，settings 是 bcd.toml 的分类设置，splits 是空间分组折索引。
     seed = int(config["random_seed"])
     rf_cfg = config["model"]
+    # 随机森林对照和 Stacking 的 RF 基模型共用这里的参数；各树独立学习后平均类别概率。
     rf = RandomForestClassifier(
-        n_estimators=rf_cfg["n_estimators"],
-        min_samples_leaf=rf_cfg["min_samples_leaf"],
-        max_features=rf_cfg["max_features"],
-        class_weight=rf_cfg["class_weight"],
-        n_jobs=rf_cfg["n_jobs"], random_state=seed,
+        n_estimators=rf_cfg["n_estimators"],  # 森林的树数。
+        min_samples_leaf=rf_cfg["min_samples_leaf"],  # 一个叶节点至少保留多少训练样本。
+        max_features=rf_cfg["max_features"],  # 每次分裂时从多少个候选特征中选条件。
+        class_weight=rf_cfg["class_weight"],  # 训练时怎样按类别给样本加权。
+        n_jobs=rf_cfg["n_jobs"], random_state=seed,  # RF 并行任务数与随机种子。
     )
     if method == "rf":
         return rf
@@ -81,20 +84,27 @@ def build_model(method: str, config: dict, settings: dict, splits):
     from catboost import CatBoostClassifier
     estimators = [
         ("rf", rf),
+        # LightGBM 每次优先分裂最能降低损失的叶子；stack_trees 是提升轮数。
+        # learning_rate 是每轮修正幅度，num_leaves 是叶子上限，verbosity 控制日志。
+        # random_state 用于复现，n_jobs 控制并行。
         ("lgb", LGBMClassifier(
             n_estimators=settings["stack_trees"], learning_rate=0.05,
             num_leaves=31, random_state=seed, n_jobs=rf_cfg["n_jobs"], verbosity=-1,
         )),
+        # CatBoost 默认用对称树；iterations 是迭代次数，depth 是树深，learning_rate 是每轮修正幅度。
+        # random_seed 用于复现，verbose 控制进度输出，allow_writing_files 控制训练附属文件，
+        # thread_count 是线程数。此处学习率 0.05 与优化版的 0.06 不同。
         ("cat", CatBoostClassifier(
             iterations=settings["stack_trees"], depth=6, learning_rate=0.05,
             random_seed=seed, verbose=False, allow_writing_files=False,
             thread_count=rf_cfg["n_jobs"],
         )),
     ]
+    # 折外概率供逻辑回归学习各模型和类别的融合系数；整景预测时基模型使用全训练集拟合的版本。
     return StackingClassifier(
         estimators=estimators,
-        final_estimator=LogisticRegression(max_iter=2000, random_state=seed),
-        cv=splits, stack_method="predict_proba", n_jobs=1,
+        final_estimator=LogisticRegression(max_iter=2000, random_state=seed),  # 求解上限及传入的种子。
+        cv=splits, stack_method="predict_proba", n_jobs=1,  # 按空间组生成概率，外层串行。
     )
 
 

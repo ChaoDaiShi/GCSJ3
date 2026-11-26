@@ -43,6 +43,19 @@ export type ExpansionData = {
   townships: ExpansionRow[]
 }
 
+export type AccuracyEvaluation = {
+  year: number
+  resolution_m: number
+  model_id: string
+  holdout_id: string
+  sample_count: number
+  group_count: number
+  oa: number | null
+  kappa: number | null
+  class_metrics: { class_id: number; f1: number | null }[]
+  confusion_matrix: number[][] | null
+}
+
 export type MethodId = 'baseline' | 'optimized'
 
 export type MethodAccuracy = {
@@ -76,4 +89,29 @@ export type MethodResult = {
 
 export type MethodComparisonData = {
   methods: MethodResult[]
+}
+
+export type MapBounds = [west: number, south: number, east: number, north: number]
+
+export type MapLayerEntry = {
+  layer_id: string
+  title: string
+  kind: 'geojson' | 'image'
+  year: number | null
+  legend_id: 'class' | 'change' | null
+  bounds_lonlat: MapBounds
+  ref: ResourceRef
+}
+
+export type MapLayerIndex = {
+  layers: MapLayerEntry[]
+  class_legend: { code: number; label: string; color: string }[]
+  change_legend: { code: number; label: string; color: string }[]
+}
+
+export type MapOverlay = {
+  id: string
+  bounds: MapBounds
+  image?: string
+  geometry?: GeoJSON.FeatureCollection
 }
