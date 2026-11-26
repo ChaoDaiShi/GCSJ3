@@ -1,6 +1,6 @@
 # 方法对比成果契约
 
-`/comparison` 独立展示原有分析 `baseline` 与文档方案 `optimized`，不替换原有分析页面或离线 Python 流程。页面仅消费发布成果；OBIA、Stacking、GeoDetector 等增强计算尚需在离线流程中实现并核验。
+`/comparison` 独立展示方案 A（`baseline`）与方案 B（`optimized`）。离线发布命令见 [前端 README](../README.md#两种分析方式对比)。生成的批次写入 `runs/<run_id>/`，清单在批次文件就绪后更新。
 
 ## 清单入口
 
@@ -30,6 +30,7 @@
 | --- | --- |
 | `id` | `baseline` 或 `optimized` |
 | `model_name` | 实际使用的模型名称 |
+| `source` | 可选，离线分类方法标识（如 `rf` 或 `svm`） |
 | `class_schema` | 地类体系标识；相同标识必须代表相同类别含义与编码 |
 | `classes` | 按混淆矩阵顺序排列的 `{ code, name, color }` |
 | `years` | 起止观测年份，顺序与清单一致 |
@@ -43,7 +44,7 @@
 
 所有哈希均由实际输入或规范化定义计算，不能填写任意相同字符串以绕过口径核验。
 
-`accuracy` 每项包含 `year`、`holdout_sha256`、`oa`、`kappa`、`built_up_f1` 与 `confusion`。OA 和 F1 使用 0 到 1 的比例，Kappa 使用原始系数；缺失指标为 `null`。混淆矩阵按 `classes` 的顺序，行为真值、列为预测；缺失矩阵为 `null`。留出集哈希应覆盖评价样本 ID、空间分组、真值标签与年份。
+`accuracy` 每项包含 `year`、`holdout_sha256`、`oa`、`kappa`、`built_up_f1` 与 `confusion`。OA 和 F1 使用 0 到 1 的比例，Kappa 使用原始系数；缺失指标为 `null`。混淆矩阵按 `classes` 排列真值，预测列由可选 `confusion_columns` 指定，`unclassified` 表示未分类；缺失矩阵为 `null`。`n`、`coverage` 和 `feature_names` 分别记录评价像元数、分类覆盖率和实际特征。留出集哈希应覆盖评价样本 ID、空间分组、真值标签与年份。
 
 `expansion` 包含 `elapsed_years`、`district`、`townships`。每个单元包含 `unit_id`、`name`、`unit_type`、`total_area_km2`、`comparable_area_km2`、`valid_ratio`、`added_km2`、`lost_km2`、`net_km2`、`annual_intensity_pct`。街镇按稳定的 `unit_id` 配对，面积使用平方千米，年均强度使用百分数每年（不再乘 100）。缺失指标为 `null`。
 
@@ -53,7 +54,7 @@
 
 ## 差值条件
 
-年份、地类体系和类别编码顺序，以及边界、网格和共同有效范围的哈希均一致时，才允许计算结果差值。街镇扩张另要求相同统计周期；精度另要求所选年份的留出集哈希一致。差值方向统一为文档方案减原有分析，OA 差值显示百分点。
+年份、地类体系和类别编码顺序，以及边界、网格和共同有效范围的哈希均一致时，才允许计算结果差值。街镇扩张另要求相同统计周期；精度另要求所选年份的留出集哈希一致。差值方向统一为 B 减 A，OA 差值显示百分点。
 
 原有五类与增强四类的评价不能直接相减。需先定义共同地类体系并重新评价，或分别展示结果且保留“待统一口径”。即使差值为正，也不能据此认定增强方案更准确；精度与扩张面积的差值应分别解释。
 

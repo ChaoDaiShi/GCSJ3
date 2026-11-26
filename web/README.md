@@ -31,6 +31,15 @@ npm run dev
 
 ## 两种分析方式对比
 
-访问 `/comparison`，可并排查看原有随机森林流程和文档增强方案的流程、精度、街镇扩张、分类图与驱动因素。原有 Python 分析代码保持不变。增强方案的训练、空间分析和成果发布需由离线流程另行完成；页面不会生成研究指标。
+访问 `/comparison` 并排查看同一批次的两套分类方案、精度、街镇扩张、分类图和驱动因素。在仓库根目录使用遥感计算环境，准备两期特征、训练与留出样本和统一边界后执行以下命令。若这些成果已是当前版本，可以直接发布。
+
+```powershell
+python -B src/06_bcd.py --step classify --methods rf svm
+python -B src/06_bcd.py --step analyze --source rf
+python -B src/06_bcd.py --step analyze --source svm
+python -B src/06_bcd.py --step publish --compare rf svm
+```
+
+发布生成 `web/public/api/v1/manifest.json` 和同批次的 JSON、PNG。Vite 从默认同源路径读取，生产环境执行 `npm run build` 时会复制发布文件。`--compare` 左侧为方案 A，右侧为方案 B。可用 `--web-output` 指定独立静态站点的 API 目录。合成数据联调需要加 `--data-origin mock`，页面会标明数据用途。发布文件不纳入 Git。
 
 发布字段、评价口径和图像路径见 [方法对比成果契约](docs/method-comparison.md)。

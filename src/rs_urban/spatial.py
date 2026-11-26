@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from pathlib import Path
 
@@ -161,6 +163,11 @@ def source_maps(ctx, source):
             for year in ctx.config["years"]]
 
 
+def grid_fingerprint(raster):
+    grid = [raster.crs.to_string(), list(raster.transform), raster.height, raster.width]
+    return hashlib.sha256(json.dumps(grid, separators=(",", ":")).encode()).hexdigest()
+
+
 def make_grid(study, observed, transitions, size_m, years, minimum_coverage, crs):
     if size_m <= 0 or not 0 <= minimum_coverage <= 1:
         raise ValueError("Invalid grid size or coverage.")
@@ -302,6 +309,7 @@ def analyze_advanced(ctx: ProjectContext, settings: dict):
         if a.transform.b != 0 or a.transform.d != 0 or not np.isclose(abs(a.transform.a), abs(a.transform.e)):
             raise ValueError("Landscape metrics require the square, north-up A grid.")
         first, last = a.read(1), b.read(1)
+        grid_sha256 = grid_fingerprint(a)
         profile = a.profile.copy()
         raster_valid = (a.read_masks(1) > 0) & (b.read_masks(1) > 0)
     study_frame = gpd.read_file(boundary, layer="study_area").to_crs(profile["crs"])
@@ -399,6 +407,9 @@ def analyze_advanced(ctx: ProjectContext, settings: dict):
     summary = {
         "status": "computed", "source": options["source"], "years": [first_year, last_year],
         "inputs": [{"path": str(path), "sha256": digest(path)} for path in [first_path, last_path, boundary]],
+        "grid_sha256": grid_sha256,
+        "comparison_mask_sha256": hashlib.sha256(np.packbits(common)).hexdigest(),
+        "web_tables": {name: digest(target / name) for name in ["district.csv", "township.csv", "geodetector.json"]},
         "common_area_km2": observed.area / 1e6, "transition_sum_km2": float(matrix.to_numpy().sum()),
         "ellipses": moments, "migration": migration, "landscape": landscapes,
         "lei_buffer_m": options["lei_buffer_m"], "new_patch_count": len(patches),

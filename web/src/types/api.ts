@@ -52,11 +52,16 @@ export type MethodAccuracy = {
   kappa: number | null
   built_up_f1: number | null
   confusion: number[][] | null
+  confusion_columns?: (number | 'unclassified')[]
+  coverage?: number
+  n?: number
+  feature_names?: string[]
 }
 
 export type MethodResult = {
   id: MethodId
   model_name: string
+  source?: string
   class_schema: string
   classes: { code: number; name: string; color: string }[]
   years: [number, number]

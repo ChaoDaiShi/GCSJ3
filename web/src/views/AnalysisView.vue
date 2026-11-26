@@ -1,15 +1,15 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ArrowRight, Database, FileWarning } from '@lucide/vue'
 import { useReleaseStore } from '../stores/release'
-import { getResource } from '../services/api'
+import { getResourceEnvelope } from '../services/api'
 
 const route = useRoute()
 const release = useReleaseStore()
 const resource = computed(() => String(route.meta.resource || ''))
 const refData = computed(() => release.manifest?.resources?.[resource.value])
-const ready = computed(() => refData.value?.status === 'ready')
+const ready = computed(() => release.manifest?.release_state === 'published' && refData.value?.status === 'ready')
 const data = ref<Record<string, unknown> | null>(null)
 const loading = ref(false)
 const resourceError = ref<string | null>(null)
@@ -17,32 +17,35 @@ const expansionRows = computed(() => Array.isArray(data.value?.townships) ? data
 const dataKeys = computed(() => data.value ? Object.keys(data.value) : [])
 let controller: AbortController | undefined
 
-watch([resource, () => refData.value?.path, ready], async () => {
-  await loadResource()
-}, { immediate: true })
+watch([resource, refData, ready, () => release.apiBase, () => release.manifest?.run_id], loadResource, { immediate: true })
+onBeforeUnmount(() => controller?.abort())
 
 async function loadResource() {
   controller?.abort()
   data.value = null
   resourceError.value = null
+  loading.value = false
   if (!ready.value || !refData.value?.path) return
-  controller = new AbortController()
+  const request = new AbortController()
+  const runId = release.manifest?.run_id
+  controller = request
   loading.value = true
   try {
-    data.value = await getResource<Record<string, unknown>>(refData.value.path, controller.signal)
+    const response = await getResourceEnvelope<Record<string, unknown>>(refData.value.path, request.signal)
+    if (request.signal.aborted) return
+    if (response.run_id !== runId) {
+      resourceError.value = '成果文件与当前发布批次不一致。'
+      return
+    }
+    data.value = response.data
   } catch (cause) {
-    if ((cause as Error).name === 'AbortError') return
+    if (request.signal.aborted) return
     resourceError.value = (cause as { status?: number }).status === 404
       ? '成果文件缺失：发布清单标记为 ready，但对应文件返回 404。'
       : '读取成果文件失败，请检查服务状态或资源路径。'
   } finally {
-    loading.value = false
+    if (controller === request) loading.value = false
   }
-}
-
-async function refreshResource() {
-  await release.refresh()
-  await loadResource()
 }
 
 const descriptions: Record<string, string> = {
@@ -61,7 +64,8 @@ const formatNumber = (value: unknown, digits = 2) => typeof value === 'number' ?
 <template>
   <div class="page-wrap analysis-page">
     <div class="analysis-header"><div><div class="eyebrow"><span class="eyebrow-line"></span>{{ route.meta.section }} / 研究分析</div><h1>{{ title }}</h1><p class="page-subtitle">{{ descriptions[resource] }}</p></div><div class="analysis-batch"><span class="status-led" :class="{ 'status-led-on': ready }"></span><span>{{ release.manifest?.run_id || '等待成果批次' }}</span></div></div>
-    <div class="analysis-tabs"><span class="tab-active">{{ title }}</span><span>1992 — 2021</span><span>2021 统一边界</span></div>
+    <div class="analysis-tabs"><span class="tab-active">{{ title }}</span><span>{{ release.manifest?.years.join(' — ') || '1992 — 2021' }}</span><span>{{ release.manifest?.boundary_year || 2021 }} 统一边界</span></div>
+    <div v-if="release.manifest?.data_origin === 'mock'" class="comparison-notice">当前为联调示例数据，不代表真实研究结论。</div>
     <section v-if="ready && data" class="analysis-data">
       <div class="data-toolbar"><div><span class="data-live"></span><span>资源读取成功</span><code>{{ refData?.path }}</code></div><span class="data-run">{{ release.manifest?.run_id }}</span></div>
       <template v-if="resource === 'expansion'">
@@ -88,7 +92,7 @@ const formatNumber = (value: unknown, digits = 2) => typeof value === 'number' ?
         <h2>{{ loading ? '正在读取资源…' : resourceError ? '成果文件不可用' : refData?.status === 'not_available' ? '此项成果暂不可用' : ready ? '等待资源加载' : '等待分析成果发布' }}</h2>
         <p>{{ resourceError || (refData?.status === 'not_available' ? '离线流程未发布此项资源，具体原因见下方。' : '此模块已接入发布清单。对应资源就绪后，页面将按当前 run_id 读取。') }}</p>
         <div class="empty-resource"><span>资源状态</span><b>{{ resourceError ? '文件缺失或读取失败' : refData?.status === 'not_available' ? '暂不可用' : ready ? '正在读取' : '尚无发布清单' }}</b><small>{{ refData?.reason || (ready ? refData?.path : '需要可访问的 manifest.json') }}</small></div>
-        <button class="outline-button" @click="refreshResource">刷新发布状态 <ArrowRight :size="14" /></button>
+        <button class="outline-button" @click="release.refresh()">刷新发布状态 <ArrowRight :size="14" /></button>
       </div>
     </section>
     <footer class="page-footer"><span>指标与评价结果由离线流程生成</span><span>浏览器仅负责读取、筛选与展示</span></footer>
