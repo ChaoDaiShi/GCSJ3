@@ -19,8 +19,9 @@ from rs_urban.detector import detect, discretize, interaction_type, q_statistic
 from rs_urban.enhance import (
     classify_experiment, evaluate_arrays, grouped_folds, predict_map, stable_transfer_candidates,
 )
+from rs_urban.publish import publish_comparison
 from rs_urban.spatial import (
-    area_ellipse, connected_patches, landscape_metrics, lei_index, transition_polygons,
+    analyze_advanced, area_ellipse, connected_patches, landscape_metrics, lei_index, transition_polygons,
     zonal_factors,
 )
 
@@ -215,8 +216,8 @@ def build_micro_context(tmp_path, repo_root):
         boundary / "xindu_2021.gpkg", layer="study_area", driver="GPKG"
     )
     gpd.GeoDataFrame([
-        {"unit_id": "a", "name": "west", "geometry": box(500005, 3380000, 500180, 3380360)},
-        {"unit_id": "b", "name": "east", "geometry": box(500180, 3380000, 500360, 3380360)},
+        {"unit_id": "001", "name": "west", "geometry": box(500005, 3380000, 500180, 3380360)},
+        {"unit_id": "002", "name": "east", "geometry": box(500180, 3380000, 500360, 3380360)},
     ], crs=profile["crs"]).to_file(boundary / "xindu_2021.gpkg", layer="townships", driver="GPKG")
     for factor in settings["factors"]:
         path = ctx.data / factor["path"]
@@ -273,6 +274,48 @@ def test_bcd_micro_pipeline_with_all_six_real_artifact_figures(tmp_path, repo_ro
             assert src.read(1)[-1, -1] == 0
         for name in ["train.csv", "holdout.csv", "split.json"]:
             assert before[(year, name)] == (ctx.data / "processed/samples" / str(year) / name).read_bytes()
+
+
+def test_publish_comparison_binds_maps_tables_and_holdout_to_current_batch(tmp_path, repo_root):
+    from PIL import Image
+
+    ctx, settings = build_micro_context(tmp_path, repo_root)
+    for source in ["rf", "svm"]:
+        for year in ctx.config["years"]:
+            classify_experiment(ctx, year, source, settings["classification"])
+        settings["analysis"]["source"] = source
+        analyze_advanced(ctx, settings)
+    destination = tmp_path / "site" / "api" / "v1"
+    run_id = publish_comparison(ctx, destination, ["rf", "svm"], data_origin="mock")
+    manifest_path = destination / "manifest.json"
+    manifest_bytes = manifest_path.read_bytes()
+    manifest = json.loads(manifest_bytes)
+    method_path = destination / manifest["resources"]["method_comparison"]["path"]
+    bundle = json.loads(method_path.read_bytes())
+    assert manifest["run_id"] == bundle["run_id"] == run_id
+    assert manifest["data_origin"] == "mock"
+    a, b = bundle["data"]["methods"]
+    assert a["comparison_mask_sha256"] == b["comparison_mask_sha256"]
+    assert [row["unit_id"] for row in a["expansion"]["townships"]] == ["001", "002"]
+    assert a["accuracy"][0]["confusion_columns"] == [1, 2, 3, 4, "unclassified"]
+    assert a["accuracy"][0]["holdout_sha256"] == b["accuracy"][0]["holdout_sha256"]
+    with Image.open(destination / a["maps"][0]["path"]) as image:
+        assert image.size == (12, 12)
+        assert image.getpixel((11, 11))[3] == 0
+        assert image.getpixel((0, 0))[3] == 255
+
+    table = ctx.outputs / "bcd/analysis/svm/township.csv"
+    original_table = table.read_bytes()
+    table.write_bytes(original_table + b"\n")
+    with pytest.raises(ValueError, match="Web tables changed"):
+        publish_comparison(ctx, destination, ["rf", "svm"], data_origin="mock")
+    table.write_bytes(original_table)
+    holdout = ctx.data / "processed/samples/2021/holdout.csv"
+    holdout.write_bytes(holdout.read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="evaluation inputs changed"):
+        publish_comparison(ctx, destination, ["rf", "svm"], data_origin="mock")
+    assert manifest_path.read_bytes() == manifest_bytes
+    assert [path.name for path in (destination / "runs").iterdir()] == [run_id]
 
 
 def test_classifier_rejects_holdout_group_overlap(tmp_path, repo_root):

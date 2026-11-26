@@ -308,19 +308,20 @@ def mask_and_scale_surface_reflectance(
             - sr: float32 地表反射率矩阵，无效区域赋值为 nodata_val；
             - valid_mask: uint8 掩膜矩阵（1=有效，0=无效）。
     """
-    # 判定是否属于填充区
-    is_fill = (dn == 0) | ((qa_pixel & 1) != 0)
-    # 根据云、阴影等位判定 QA 是否有效
     qa_valid = mask_qa_pixel(qa_pixel, sensor)
-
-    valid_mask = (~is_fill) & qa_valid
     if qa_radsat is not None:
-        radsat_valid = mask_qa_radsat(qa_radsat, sensor)
-        valid_mask = valid_mask & radsat_valid
+        qa_valid &= mask_qa_radsat(qa_radsat, sensor)
+    sr, valid_mask = _scale_valid_dn(dn, qa_valid, scale, offset, nodata_val)
+    return sr, valid_mask.astype(np.uint8)
 
-    # 仅对有效像元执行定标，无效区域填入 -9999.0，严格避免 DN=0 变成 -0.2
-    sr = np.where(valid_mask, dn.astype(np.float32) * scale + offset, nodata_val)
-    return sr.astype(np.float32), valid_mask.astype(np.uint8)
+
+def _scale_valid_dn(dn, qa_valid, scale, offset, nodata):
+    valid = qa_valid & (dn != 0)
+    sr = dn.astype(np.float32)
+    sr *= scale
+    sr += offset
+    sr[~valid] = nodata
+    return sr, valid
 
 
 def convert_dn_to_toa(
@@ -616,6 +617,10 @@ def preprocess_year(ctx: ProjectContext, year: int) -> PreparedData:
     target_transform = Affine.from_gdal(*grid_30["transform"])
 
     with rasterio.open(aoi_path) as aoi_src:
+        if (aoi_src.crs, aoi_src.transform, aoi_src.shape) != (
+            rasterio.crs.CRS.from_user_input(target_crs), target_transform, (target_height, target_width)
+        ):
+            raise ValueError(f"AOI mask does not match the 30 m grid: {aoi_path}")
         aoi_mask = aoi_src.read(1)
 
     # 读取预处理配置参数
@@ -646,20 +651,17 @@ def preprocess_year(ctx: ProjectContext, year: int) -> PreparedData:
     # 读取原始 QA_PIXEL 栅格
     with rasterio.open(qa_pixel_file) as qa_src:
         qa_pixel_native = qa_src.read(1)
-        qa_crs = qa_src.crs
-        qa_transform = qa_src.transform
+        qa_grid = qa_src.crs, qa_src.transform, qa_src.shape
+    qa_crs, qa_transform, _ = qa_grid
 
-    qa_radsat_native = None
-    if qa_radsat_file is not None and qa_radsat_file.exists():
+    # 同景全部反射率波段共用一次 QA 判读，各波段仍单独判定 DN Fill。
+    native_valid_mask = mask_qa_pixel(qa_pixel_native, sensor)
+    del qa_pixel_native
+    if qa_radsat_file is not None:
         with rasterio.open(qa_radsat_file) as radsat_src:
-            qa_radsat_native = radsat_src.read(1)
-
-    # 计算原始空间分辨率下的有效像元掩膜
-    is_fill_qa = (qa_pixel_native & 1) != 0
-    valid_qa = mask_qa_pixel(qa_pixel_native, sensor)
-    native_valid_mask = (~is_fill_qa) & valid_qa
-    if qa_radsat_native is not None:
-        native_valid_mask = native_valid_mask & mask_qa_radsat(qa_radsat_native, sensor)
+            if (radsat_src.crs, radsat_src.transform, radsat_src.shape) != qa_grid:
+                raise ValueError(f"QA_RADSAT does not match QA_PIXEL grid: {qa_radsat_file}")
+            native_valid_mask &= mask_qa_radsat(radsat_src.read(1), sensor)
 
     # 使用最近邻插值（Nearest Neighbor）将掩膜重投影至标准 30m 网格，避免类别混淆
     reprojected_valid_mask = np.zeros((target_height, target_width), dtype=np.uint8)
@@ -674,55 +676,43 @@ def preprocess_year(ctx: ProjectContext, year: int) -> PreparedData:
     )
 
     # 逐波段读取、定标并使用双线性插值（Bilinear）重投影连续的地表反射率数据
-    sr_reprojected_bands: list[np.ndarray] = []
+    sr_stack = np.full((len(band_order), target_height, target_width), nodata_float, dtype=np.float32)
+    all_valid_condition = reprojected_valid_mask == 1
 
-    for band_name in band_order:
+    for band_name, reprojected_sr in zip(band_order, sr_stack):
         band_suffix = band_file_map[band_name]
         band_file = next(scene_dir.glob(f"*{band_suffix}.TIF"), None) or next(scene_dir.glob(f"*{band_suffix}.tif"), None)
         if band_file is None:
             raise FileNotFoundError(f"Band file for {band_name} ({band_suffix}) not found in {scene_dir}")
 
         with rasterio.open(band_file) as b_src:
+            if (b_src.crs, b_src.transform, b_src.shape) != qa_grid:
+                raise ValueError(f"Reflectance band does not match QA_PIXEL grid: {band_file}")
             dn_native = b_src.read(1)
-            b_crs = b_src.crs
-            b_transform = b_src.transform
 
         # 在原始投影空间执行地表反射率定标并实施 Fill 保护
-        scaled_sr_native, band_valid = mask_and_scale_surface_reflectance(
-            dn=dn_native,
-            qa_pixel=qa_pixel_native,
-            sensor=sensor,
-            scale=scale_factor,
-            offset=offset,
-            nodata_val=nodata_float,
-            qa_radsat=qa_radsat_native,
-        )
+        scaled_sr_native, _ = _scale_valid_dn(dn_native, native_valid_mask, scale_factor, offset, nodata_float)
+        del dn_native, _
 
         # 双线性插值重采样至标准 30m 网格
-        reprojected_sr = np.full((target_height, target_width), nodata_float, dtype=np.float32)
         reproject(
             source=scaled_sr_native,
             destination=reprojected_sr,
-            src_transform=b_transform,
-            src_crs=b_crs,
+            src_transform=qa_transform,
+            src_crs=qa_crs,
             src_nodata=nodata_float,
             dst_transform=target_transform,
             dst_crs=target_crs,
             dst_nodata=nodata_float,
             resampling=Resampling.bilinear,
         )
-        sr_reprojected_bands.append(reprojected_sr)
-
-    # 堆叠合成 6 波段反射率数组：形状为 (6, height, width)
-    sr_stack = np.stack(sr_reprojected_bands, axis=0)
+        all_valid_condition &= np.isfinite(reprojected_sr) & (reprojected_sr != nodata_float)
+        del scaled_sr_native
 
     # 根据契约第二节构建最终的有效像元掩膜 valid_sr_30m：
     # 1 = 研究区内部且所有 6 个反射率波段均有效且 QA 通过；
     # 0 = 研究区内部但受云、阴影污染或无数据；
     # 255 = 研究区外部。
-    bands_valid = np.all((sr_stack != nodata_float) & (~np.isnan(sr_stack)), axis=0)
-    all_valid_condition = (reprojected_valid_mask == 1) & bands_valid
-
     valid_sr_arr = np.full((target_height, target_width), mask_nodata, dtype=np.uint8)
     valid_sr_arr[aoi_mask == 1] = np.where(all_valid_condition[aoi_mask == 1], 1, 0)
 
@@ -1425,11 +1415,9 @@ def build_feature_stack(
         "ibi": ratio(t_b - t_v_raw, t_b + t_v_raw),
     }
 
-    def texture_stats(band: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def texture_stats(band: np.ndarray, wsum: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """计算窗口内有效像元的局部均值与标准差。"""
-        weight = is_valid.astype(np.float32)
         filled = np.where(is_valid, band, 0.0).astype(np.float32)
-        wsum = uniform_filter(weight, size=texture_window, mode="nearest")
         bsum = uniform_filter(filled, size=texture_window, mode="nearest")
         bsq = uniform_filter(filled * filled, size=texture_window, mode="nearest")
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -1441,10 +1429,16 @@ def build_feature_stack(
         return mean, std
 
     texture: dict[str, np.ndarray] = {}
-    for band_name, band_arr in (("nir", nir), ("red", red), ("swir1", swir1)):
-        mean_arr, std_arr = texture_stats(band_arr)
-        texture[f"{band_name}_mean"] = mean_arr
-        texture[f"{band_name}_std"] = std_arr
+    texture_bands = {
+        name: band for name, band in (("nir", nir), ("red", red), ("swir1", swir1))
+        if f"{name}_mean" in order or f"{name}_std" in order
+    }
+    if texture_bands:
+        wsum = uniform_filter(is_valid.astype(np.float32), size=texture_window, mode="nearest")
+        for band_name, band_arr in texture_bands.items():
+            mean_arr, std_arr = texture_stats(band_arr, wsum)
+            texture[f"{band_name}_mean"] = mean_arr
+            texture[f"{band_name}_std"] = std_arr
 
     # DEM：主网格用于高程与坡度；带缓冲窗口用于 TWI 汇流（缓冲可减少边界汇水缺失）
     dem_smooth_window = int(fs_cfg.get("dem_smooth_window", 5))
@@ -1477,10 +1471,6 @@ def build_feature_stack(
     if unknown:
         raise ValueError(f"Unknown feature names in feature_stack.order: {unknown}")
 
-    stack = np.stack(
-        [np.where(is_valid, values[name], float_nodata) for name in order], axis=0
-    ).astype(np.float32)
-
     if out_stack is not None:
         out_path = Path(out_stack)
     else:
@@ -1491,8 +1481,8 @@ def build_feature_stack(
 
     profile.update(count=len(order), dtype="float32", nodata=float_nodata)
     with rasterio.open(out_path, "w", **profile) as dst:
-        dst.write(stack)
         for idx, name in enumerate(order, start=1):
+            dst.write(np.where(is_valid, values[name], float_nodata), idx)
             dst.set_band_description(idx, name)
 
     # 可选：同时写出 uint8 有效特征掩膜（1=有效，0=无效）

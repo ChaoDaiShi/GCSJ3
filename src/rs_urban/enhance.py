@@ -131,14 +131,19 @@ def predict_map(model, features: Path, mask: Path, target: Path,
                     valid &= ~np.ma.getmaskarray(data).any(axis=0)
                     valid &= np.isfinite(data.data).all(axis=0)
                     labels = np.zeros(valid.shape, dtype=np.uint8)
-                    if valid.any():
-                        x = data.data[:, valid].T
-                        labels[valid] = model.predict(x).astype(np.uint8)
-                    dst.write(labels, 1, window=window)
                     if prob_dst is not None:
                         p = np.full((len(codes), *valid.shape), -9999.0, dtype=np.float32)
-                        if valid.any():
-                            p[:, valid] = model.predict_proba(x).T
+                    if valid.any():
+                        x = data.data[:, valid].T
+                        if prob_dst is None:
+                            labels[valid] = model.predict(x).astype(np.uint8)
+                        else:
+                            # RF and Stacking both choose the first maximum in classes_ order.
+                            scores = model.predict_proba(x)
+                            labels[valid] = codes[scores.argmax(axis=1)]
+                            p[:, valid] = scores.T
+                    dst.write(labels, 1, window=window)
+                    if prob_dst is not None:
                         prob_dst.write(p, window=window)
                 dst.write_colormap(1, build_colormap(classes))
         finally:
@@ -299,6 +304,7 @@ def classify_experiment(ctx: ProjectContext, year: int, method: str, settings: d
             prediction = src.read(1)[rows, cols]
         report = evaluate_arrays(holdout.class_id, prediction, codes) | {
             "year": year, "method": variant, "feature_names": names,
+            "classes": ctx.config["classes"],
             "train_sha256": bundle["train_sha256"], "split_sha256": bundle["split_sha256"],
             "holdout_sha256": bundle["holdout_sha256"],
             "map_path": str(path), "map_sha256": digest(path),

@@ -43,6 +43,7 @@ htmlcov/
 # Web frontend build output and dependencies
 /web/node_modules/
 /web/dist/
+/web/public/api/v1/
 
 # Local catalog rows may contain local paths; header templates are tracked
 /data/catalog/*.csv

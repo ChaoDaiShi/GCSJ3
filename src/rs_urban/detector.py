@@ -23,14 +23,19 @@ def q_statistic(y, strata):
     y, strata = np.asarray(y, dtype=float), np.asarray(strata)
     if len(y) < 2 or len(y) != len(strata) or not np.isfinite(y).all():
         raise ValueError("q requires >=2 finite observations and matching strata.")
-    total = float(np.sum((y - y.mean()) ** 2))
+    centred = y - y.mean()
+    total = float(np.dot(centred, centred))
     if total == 0:
         return None
-    within = 0.0
-    for label in np.unique(strata):
-        subset = y[strata == label]
-        within += float(np.sum((subset - subset.mean()) ** 2))
-    return float(np.clip(1 - within / total, 0, 1))
+    _, labels = np.unique(strata, return_inverse=True)
+    return _grouped_q(centred, labels, np.bincount(labels), total)
+
+
+def _grouped_q(centred, labels, counts, total):
+    # Between-stratum SS equals total SS minus within-stratum SS.
+    sums = np.bincount(labels, weights=centred, minlength=len(counts))
+    means = np.divide(sums, counts, out=np.zeros_like(sums), where=counts > 0)
+    return float(np.clip(np.dot(sums, means) / total, 0, 1))
 
 
 def interaction_type(q1, q2, joint, tolerance=1e-10):
@@ -58,29 +63,37 @@ def detect(table: pd.DataFrame, factors: list[str], bins=5, permutations=199, se
     y = clean.ueii.to_numpy(dtype=float)
     if np.ptp(y) == 0:
         return {"status": "undefined", "reason": "Expansion response has zero variance.", "n": len(y)}
-    strata, factor_results = {}, []
-    rng = np.random.default_rng(seed)
-    # Use the same permutations for all factors on the same complete-case set.
-    shuffled = [rng.permutation(y) for _ in range(permutations)]
+    centred = y - y.mean()
+    total = float(np.dot(centred, centred))
+    strata, counts_by_factor, factor_results = {}, {}, []
     for name in factors:
         labels, edges = discretize(clean[name], bins)
         strata[name] = labels
-        q = q_statistic(y, labels)
-        null = [q_statistic(values, labels) for values in shuffled]
-        p = float((1 + sum(value >= q - 1e-12 for value in null)) / (permutations + 1)) if permutations else None
         counts = np.bincount(labels)
+        counts_by_factor[name] = counts
         factor_results.append({
-            "factor": name, "q": q, "p_permutation": p,
-            "edges": edges, "strata_n": len(np.unique(labels)),
+            "factor": name, "q": _grouped_q(centred, labels, counts, total), "p_permutation": None,
+            "edges": edges, "strata_n": int(np.count_nonzero(counts)),
             "minimum_stratum_n": int(counts[counts > 0].min()),
             "singleton_strata": int((counts == 1).sum()),
         })
+    if permutations:
+        hits = dict.fromkeys(factors, 1)
+        rng = np.random.default_rng(seed)
+        # One permuted vector serves every factor, then is discarded.
+        for _ in range(permutations):
+            shuffled = rng.permutation(centred)
+            for row in factor_results:
+                name = row["factor"]
+                hits[name] += _grouped_q(shuffled, strata[name], counts_by_factor[name], total) >= row["q"] - 1e-12
+        for row in factor_results:
+            row["p_permutation"] = hits[row["factor"]] / (permutations + 1)
     by_name = {row["factor"]: row["q"] for row in factor_results}
     interactions = []
     for a, b in combinations(factors, 2):
         _, labels = np.unique(np.column_stack((strata[a], strata[b])), axis=0, return_inverse=True)
-        q = q_statistic(y, labels)
         counts = np.bincount(labels)
+        q = _grouped_q(centred, labels, counts, total)
         interactions.append({
             "first": a, "second": b, "q": q,
             "type": interaction_type(by_name[a], by_name[b], q),
