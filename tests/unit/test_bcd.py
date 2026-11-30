@@ -24,6 +24,8 @@ from rs_urban.spatial import (
     analyze_advanced, area_ellipse, connected_patches, landscape_metrics, lei_index, transition_polygons,
     zonal_factors,
 )
+from rs_urban.accuracy_review import review_accuracy
+from rs_urban.web_analysis import create_snapshot, driver_analysis, open_snapshot, township_associations
 
 
 def test_spatial_folds_have_no_group_leakage():
@@ -152,6 +154,66 @@ def test_detector_known_q_common_cases_and_determinism():
     assert result["interactions"][0]["q"] == 1
     assert interaction_type(0.2, 0.3, 0.7) == "nonlinear_enhance"
     assert interaction_type(0.2, 0.3, 0.4) == "bivariate_enhance"
+
+
+def test_browser_factor_selection_recomputes_on_the_selected_complete_grids(tmp_path):
+    rows = pd.DataFrame({
+        "grid_id": list("abcde"), "ueii": [0, 0, 1, 1, 9],
+        "a": [0, 0, 1, 1, np.nan], "b": [0, 1, 0, 1, 9],
+    })
+    options = {"factor_bins": 2, "permutations": 19, "seed": 42}
+    create_snapshot(tmp_path / "run.sqlite", [
+        {"id": "baseline", "model_name": "RF", "expansion": None},
+    ], {"baseline": (rows, ["a", "b"], options)})
+    with open_snapshot(tmp_path, "run") as db:
+        both = driver_analysis(db, "baseline", ["a", "b"], "b")
+        only_b = driver_analysis(db, "baseline", ["b"], "b")
+
+    assert both["n"] == 4 and both["interactions"][0]["q"] == 1
+    assert only_b["n"] == 5 and only_b["interactions"] == []
+    assert only_b["scatter"][-1] == [9, 9, "e"]
+    assert only_b["factors"][0]["q"] != next(row["q"] for row in both["factors"] if row["factor"] == "b")
+
+
+def test_township_associations_use_common_complete_cases_and_refit(tmp_path):
+    towns = [
+        {"unit_id": str(index), "unit_type": "street", "name": str(index),
+         "total_area_km2": x, "built_1992_km2": first, "net_km2": y}
+        for index, (x, first, y) in enumerate([(1, 0, 2), (2, 1, 4), (3, 2, 6), (4, None, 0)])
+    ]
+    create_snapshot(tmp_path / "run.sqlite", [
+        {"id": "baseline", "model_name": "RF", "expansion": {"townships": towns}},
+    ], {})
+    with open_snapshot(tmp_path, "run") as db:
+        units = [row["unit_id"] for row in towns]
+        both = township_associations(db, "baseline", "net_km2", units, ["total_area_km2", "built_1992_km2"])
+        one = township_associations(db, "baseline", "net_km2", units, ["total_area_km2"])
+        tiny = township_associations(db, "baseline", "net_km2", units[:2], ["total_area_km2"])
+    assert (both["n"], both["dropped"]) == (3, 1)
+    assert both["analyses"][0]["pearson"] == pytest.approx(1)
+    assert both["analyses"][0]["line"] == [[1, 2], [3, 6]]
+    assert one["n"] == 4 and one["analyses"][0]["pearson"] < 0
+    assert tiny["analyses"][0]["line"] is None and tiny["analyses"][0]["spearman"] is None
+
+
+def test_accuracy_review_recomputes_selected_truth_with_all_predictions(tmp_path):
+    matrix = [[3, 1, 0, 0], [2, 5, 0, 1], [0, 0, 4, 0]]
+    create_snapshot(tmp_path / "run.sqlite", [{
+        "id": "baseline", "model_name": "RF", "expansion": None,
+        "classes": [{"code": code} for code in (1, 2, 3)],
+        "accuracy": [{"year": 2021, "confusion": matrix, "confusion_columns": [1, 2, 3, "unclassified"]}],
+    }], {})
+    with open_snapshot(tmp_path, "run") as db:
+        [full] = review_accuracy(db, None)["methods"]["baseline"]
+        [crop] = review_accuracy(db, [2])["methods"]["baseline"]
+        with pytest.raises(ValueError, match="真值类别"):
+            review_accuracy(db, [99])
+    assert full["oa"] == pytest.approx(12 / 16)
+    assert crop["truth_codes"] == [2] and crop["confusion"] == [[2, 5, 0, 1]]
+    assert crop["confusion_columns"] == [1, 2, 3, "unclassified"]
+    assert crop["n"] == 8 and crop["errors"] == 3 and crop["built_up_f1"] is None
+    assert crop["oa"] == pytest.approx(5 / 8) and crop["coverage"] == pytest.approx(7 / 8)
+    assert crop["class_metrics"][0]["f1"] == pytest.approx(10 / 13)
 
 
 def build_micro_context(tmp_path, repo_root):

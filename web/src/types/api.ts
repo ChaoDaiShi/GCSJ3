@@ -16,6 +16,7 @@ export type Manifest = {
   run_id: string | null
   published_at: string | null
   data_origin: 'observed' | 'mock' | null
+  analysis_version?: number
   resources: Record<string, ResourceRef>
 }
 
@@ -35,6 +36,9 @@ export type ExpansionRow = {
   lost_km2: number | null
   net_km2: number | null
   annual_intensity_pct: number | null
+  built_1992_km2?: number | null
+  built_2021_km2?: number | null
+  persistent_km2?: number | null
 }
 
 export type ExpansionData = {
@@ -47,27 +51,30 @@ export type MethodId = 'baseline' | 'optimized'
 
 export type MethodAccuracy = {
   year: number
-  holdout_sha256: string
+  holdout_sha256: string | null
   oa: number | null
   kappa: number | null
   built_up_f1: number | null
   confusion: number[][] | null
   confusion_columns?: (number | 'unclassified')[]
-  coverage?: number
+  coverage?: number | null
   n?: number
   feature_names?: string[]
+  truth_codes?: number[]
+  errors?: number
+  class_metrics?: { code: number; support: number; precision: number | null; recall: number | null; f1: number | null }[]
 }
 
 export type MethodResult = {
   id: MethodId
   model_name: string
   source?: string
-  class_schema: string
+  class_schema: string | null
   classes: { code: number; name: string; color: string }[]
   years: [number, number]
-  boundary_sha256: string
-  grid_sha256: string
-  comparison_mask_sha256: string
+  boundary_sha256: string | null
+  grid_sha256: string | null
+  comparison_mask_sha256: string | null
   accuracy: MethodAccuracy[]
   expansion: ExpansionData | null
   maps: { year: number; path: string; legend: { name: string; color: string }[] }[]
@@ -76,4 +83,50 @@ export type MethodResult = {
 
 export type MethodComparisonData = {
   methods: MethodResult[]
+}
+
+export type AccuracyReview = {
+  methods: Partial<Record<MethodId, MethodAccuracy[]>>
+  classes: number[] | null
+}
+
+export type ExpansionMetric = 'net_km2' | 'added_km2' | 'lost_km2' | 'annual_intensity_pct'
+
+export type AnalysisOptions = {
+  methods: { id: MethodId; label: string; factors: string[]; has_expansion: boolean; association_factors?: AssociationFactor[] }[]
+  units: { id: string; name: string }[]
+}
+
+export type ExpansionQuery = {
+  metric: ExpansionMetric
+  groups: Partial<Record<MethodId, { rows: ExpansionRow[]; aggregate: number | null }>>
+}
+
+export type AssociationFactor = 'total_area_km2' | 'built_1992_km2' | 'valid_ratio'
+
+export type AssociationResult = {
+  method: MethodId
+  metric: ExpansionMetric
+  n: number
+  dropped: number
+  analyses: {
+    factor: AssociationFactor
+    pearson: number | null
+    spearman: number | null
+    points: [number, number, string, ExpansionRow['unit_type']][]
+    line: [number, number][] | null
+  }[]
+}
+
+export type DriverQuery = {
+  status: 'computed' | 'undefined'
+  method: MethodId
+  selected: string[]
+  scatter_factor: string
+  n: number
+  dropped_grids?: number
+  permutations?: number
+  factors?: { factor: string; q: number; p_permutation: number | null }[]
+  interactions?: { first: string; second: string; q: number; type: string; singleton_strata: number }[]
+  scatter: [number, number, string][]
 }

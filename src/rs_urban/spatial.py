@@ -409,7 +409,10 @@ def analyze_advanced(ctx: ProjectContext, settings: dict):
         "inputs": [{"path": str(path), "sha256": digest(path)} for path in [first_path, last_path, boundary]],
         "grid_sha256": grid_sha256,
         "comparison_mask_sha256": hashlib.sha256(np.packbits(common)).hexdigest(),
-        "web_tables": {name: digest(target / name) for name in ["district.csv", "township.csv", "geodetector.json"]},
+        "web_tables": {name: digest(target / name) for name in
+                       ["district.csv", "township.csv", "geodetector.json", *(["driver_grid.csv"] if len(grid) else [])]},
+        "driver_options": {"factors": list(arrays), "factor_bins": options["factor_bins"],
+                           "permutations": options["permutations"], "seed": ctx.config["random_seed"]},
         "common_area_km2": observed.area / 1e6, "transition_sum_km2": float(matrix.to_numpy().sum()),
         "ellipses": moments, "migration": migration, "landscape": landscapes,
         "lei_buffer_m": options["lei_buffer_m"], "new_patch_count": len(patches),

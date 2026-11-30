@@ -23,7 +23,7 @@ function normalizeBase(value: string) {
 }
 
 export async function getManifest(signal?: AbortSignal): Promise<Manifest> {
-  return getJson<Manifest>('manifest.json', signal, true)
+  return getJson<Manifest>('manifest.json', { signal, cache: 'no-store' })
 }
 
 export async function getResource<T>(path: string, signal?: AbortSignal): Promise<T> {
@@ -31,18 +31,31 @@ export async function getResource<T>(path: string, signal?: AbortSignal): Promis
 }
 
 export async function getResourceEnvelope<T>(path: string, signal?: AbortSignal): Promise<ApiEnvelope<T>> {
-  return getJson<ApiEnvelope<T>>(path, signal)
+  return getJson<ApiEnvelope<T>>(path, { signal })
 }
 
-async function getJson<T>(path: string, signal?: AbortSignal, root = false): Promise<T> {
-  const base = getApiBase()
-  const url = root ? new URL(path, base) : new URL(path.replace(/^\/+/, ''), base)
-  const response = await fetch(url, {
-    headers: { Accept: 'application/json' },
+export async function analysisRequest<T>(endpoint: string, runId: string, payload?: object, signal?: AbortSignal) {
+  const search = new URLSearchParams({ run_id: runId })
+  const response = await getJson<ApiEnvelope<T>>(`analysis/${endpoint}${payload ? '' : `?${search}`}`, {
+    method: payload ? 'POST' : 'GET',
+    body: payload ? JSON.stringify({ ...payload, run_id: runId }) : undefined,
+    headers: payload ? { 'Content-Type': 'application/json' } : undefined,
     signal,
   })
+  if (response.run_id !== runId) throw new Error('收到的结果与当前发布批次不一致，请刷新。')
+  return response.data
+}
+
+async function getJson<T>(path: string, options: RequestInit): Promise<T> {
+  const url = new URL(path.replace(/^\/+/, ''), getApiBase())
+  const response = await fetch(url, {
+    ...options,
+    headers: { Accept: 'application/json', ...options.headers },
+  })
   if (!response.ok) {
-    const error = new Error(`HTTP ${response.status}`)
+    const body = response.headers.get('content-type')?.includes('application/json')
+      ? await response.json().catch(() => null) : null
+    const error = new Error(body?.error || `请求失败（HTTP ${response.status}）`)
     Object.assign(error, { status: response.status })
     throw error
   }
