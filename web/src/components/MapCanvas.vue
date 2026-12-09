@@ -44,7 +44,11 @@ function updateLayers() {
 
 const start = () => {
   if (!mapElement.value || mapRef) return
-  const map = L.map(mapElement.value, { zoomControl: false, attributionControl: true }).setView([30.72, 104.08], 10)
+  const allowMotion = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const map = L.map(mapElement.value, {
+    zoomControl: false, attributionControl: true, scrollWheelZoom: !props.compact,
+    zoomAnimation: allowMotion, fadeAnimation: allowMotion,
+  }).setView([30.72, 104.08], 10)
   const tiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',

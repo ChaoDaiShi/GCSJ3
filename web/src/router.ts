@@ -5,7 +5,11 @@ import ResultsView from './views/ResultsView.vue'
 
 export default createRouter({
   history: createWebHistory(),
+  scrollBehavior(to, from, saved) {
+    return saved ?? (to.name !== from.name ? { top: 0 } : undefined)
+  },
   routes: [
+    { path: '/workbench', name: 'workbench', component: () => import('./views/WorkbenchView.vue'), meta: { title: '分析工作台', section: '工作台' } },
     { path: '/', name: 'overview', component: OverviewView, meta: { title: '项目总览', section: '工作台' } },
     { path: '/comparison', name: 'comparison', component: () => import('./views/ComparisonView.vue'), meta: { title: '方法对比', section: '工作台' } },
     { path: '/map', name: 'map', component: () => import('./views/MapView.vue'), meta: { title: '时空地图', section: '空间分析' } },

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from csv import DictReader
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,6 +17,7 @@ from PIL import Image
 
 from rs_urban.enhance import digest, write_json
 from rs_urban.spatial import grid_fingerprint, source_maps
+from rs_urban.web_analysis import create_snapshot
 
 
 MODEL_NAMES = {
@@ -32,7 +34,7 @@ def _read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _method_result(ctx, source, slot, staging, run_id):
+def _method_result(ctx, source, slot, staging, run_id, driver_inputs):
     config = ctx.config
     years, classes = config["years"], config["classes"]
     schema = [(item["code"], item["name"]) for item in classes]
@@ -57,6 +59,19 @@ def _method_result(ctx, source, slot, staging, run_id):
         for name in names[:2]
     ]
     detector = _read_json(root / names[2])
+    options = summary.get("driver_options")
+    grid_hash = summary["web_tables"].get("driver_grid.csv")
+    if options and options["factors"] and grid_hash:
+        grid_path = root / "driver_grid.csv"
+        if digest(grid_path) != grid_hash:
+            raise ValueError(f"Driver grid changed for {source}. Re-run analysis before publishing.")
+        numeric = ["ueii", *options["factors"]]
+        with grid_path.open(encoding="utf-8", newline="") as stream:
+            grid = pd.DataFrame(
+                {"grid_id": row["grid_id"], **{name: float(row[name] or "nan") for name in numeric}}
+                for row in DictReader(stream)
+            )
+        driver_inputs[slot] = (grid, options["factors"], options)
     accuracy, images = [], []
     for year, path, sha in zip(years, maps, map_hashes):
         score = _read_json(ctx.reports / "bcd" / f"accuracy_{year}_{source}.json")
@@ -91,9 +106,65 @@ def _method_result(ctx, source, slot, staging, run_id):
     }
 
 
-def publish_comparison(ctx, destination: Path, sources, data_origin="observed"):
+def publish_comparison(ctx, destination: Path, sources, data_origin="observed", database=None):
     if len(set(sources)) != 2 or any(source not in MODEL_NAMES for source in sources):
         raise ValueError("Select two distinct BCD classification sources.")
+    return _publish(ctx, destination, database, data_origin, "bcd-comparison",
+                    lambda stage, run_id, inputs: [
+                        _method_result(ctx, source, slot, stage, run_id, inputs)
+                        for source, slot in zip(sources, ["baseline", "optimized"])
+                    ])
+
+
+def publish_archive(ctx, destination: Path, database=None):
+    """Import available historical evaluation reports with their original scope."""
+    config = ctx.config
+    classes = config["classes"]
+    codes = [item["code"] for item in classes]
+    scores = []
+    for year in config["years"]:
+        path = ctx.reports / "accuracy" / f"evaluation_{year}.json"
+        report = _read_json(path)
+        matrix = report["matrix_final"]
+        total = sum(map(sum, matrix))
+        if (report["year"] != year or total != report["total_samples"] or total <= 0
+                or len(matrix) != len(codes) or any(len(row) != len(codes) for row in matrix)
+                or [row["class_id"] for row in report["metrics_final"]] != codes
+                or not np.isclose(np.trace(matrix) / total, report["oa_final"])):
+            raise ValueError(f"Historical evaluation is inconsistent: {path.name}")
+        expected = sum(sum(row) * sum(matrix[k][i] for k in range(len(codes)))
+                       for i, row in enumerate(matrix)) / total**2
+        scores.append({
+            "year": year, "holdout_sha256": None, "oa": report["oa_final"],
+            "kappa": (report["oa_final"] - expected) / (1 - expected) if expected < 1 else None,
+            "built_up_f1": report["built_up_f1_final"], "confusion": matrix,
+            "confusion_columns": codes, "n": total, "report_sha256": digest(path),
+        })
+    statistics_path = ctx.reports / "analysis" / "statistics.json"
+    statistics = _read_json(statistics_path)
+    district = statistics["district_summary"]
+    towns = statistics["townships_summary"]
+    if (statistics["boundary_year"] != config["boundary_reference_year"]
+            or statistics["elapsed_years"] != config["years"][-1] - config["years"][0]
+            or len({row["unit_id"] for row in towns}) != config["expected_township_count"]
+            or any(not np.isclose(sum(row[key] for row in towns), district[key], rtol=0, atol=0.00001)
+                   for key in ["added_km2", "lost_km2", "net_km2"])):
+        raise ValueError(f"Historical expansion is inconsistent: {statistics_path.name}")
+    method = {
+        "id": "baseline", "model_name": "历史随机森林 RF", "source": "archive",
+        "classes": classes, "years": config["years"], "class_schema": None,
+        "boundary_sha256": None, "grid_sha256": None, "comparison_mask_sha256": None,
+        "accuracy": scores, "maps": [], "drivers": [],
+        "expansion": {"elapsed_years": statistics["elapsed_years"], "district": district,
+                      "townships": towns, "report_sha256": digest(statistics_path)},
+    }
+    return _publish(ctx, destination, database, "observed", "accuracy-archive",
+                    lambda _stage, _run, _inputs: [method])
+
+
+def _publish(ctx, destination, database, data_origin, profile, build_methods):
+    database = database or ctx.root / ".cache/web-analysis"
+    database.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc)
     run_id = now.strftime("%Y%m%dT%H%M%SZ-") + uuid4().hex[:8]
     runs = destination / "runs"
@@ -101,24 +172,30 @@ def publish_comparison(ctx, destination: Path, sources, data_origin="observed"):
     resources = {}
     config = ctx.config
     manifest = {
-        "contract_version": "1", "profile": "bcd-comparison",
+        "contract_version": "1", "profile": profile,
         "project_id": config["project_slug"], "project_name": config["study_area"],
         "years": config["years"], "boundary_year": config["boundary_reference_year"],
         "expected_township_count": config["expected_township_count"],
-        "release_state": "published", "run_id": run_id, "published_at": now.isoformat(),
+        "release_state": "published", "run_id": run_id, "published_at": now.isoformat(), "analysis_version": 2,
         "data_origin": data_origin, "resources": resources,
     }
-    with TemporaryDirectory(prefix=".publish-", dir=destination) as tmp:
+    with TemporaryDirectory(prefix=".publish-", dir=destination) as tmp, \
+            TemporaryDirectory(prefix=".publish-", dir=database) as db_tmp:
         stage = Path(tmp) / "results"
         stage.mkdir()
-        methods = [_method_result(ctx, source, slot, stage, run_id)
-                   for source, slot in zip(sources, ["baseline", "optimized"])]
-        payloads = {"method_comparison": {"methods": methods}, "expansion": methods[0]["expansion"]}
+        inputs = {}
+        methods = build_methods(stage, run_id, inputs)
+        db_stage = Path(db_tmp) / "analysis.sqlite"
+        create_snapshot(db_stage, methods, inputs)
+        payloads = {"method_comparison": {"methods": methods}}
+        if methods[0]["expansion"] is not None:
+            payloads["expansion"] = methods[0]["expansion"]
         for name, data in payloads.items():
             write_json(stage / f"{name}.json", {"run_id": run_id, "data": data})
             resources[name] = {"status": "ready", "path": f"runs/{run_id}/{name}.json", "reason": None}
         manifest_path = Path(tmp) / "manifest.json"
         write_json(manifest_path, manifest)
         stage.rename(runs / run_id)
+        db_stage.replace(database / f"{run_id}.sqlite")
         manifest_path.replace(destination / "manifest.json")
     return run_id
