@@ -129,7 +129,7 @@ flowchart LR
 
 | 包 | 主责及复核 | 拟新增或维护的文件 |
 | --- | --- | --- |
-| C00 | 分类负责人／科学复核 | `P/__init__.py`、`P/contracts.py`、`configs/optimized_classification.toml`、`environment-optimized.yml`、`T/test_contracts.py` |
+| C00 | 分类负责人／科学复核 | `P/__init__.py`、`P/contracts.py`、`configs/optimized_classification.toml`、`environment.yml`、`T/test_contracts.py` |
 | C01 | 测试工程／集成 | `T/factory.py`、`T/test_fixtures.py` |
 | C02 | 栅格输入／样本 | `P/inputs.py`、`T/test_inputs.py` |
 | C03 | 样本标注与迁移／独立评价 | `P/samples.py`、`T/test_samples.py` |
@@ -142,7 +142,7 @@ flowchart LR
 | C10 | 集成／测试工程 | `P/__main__.py`、`T/test_pipeline.py` |
 | C11 | 运行协调／独立评价与发布复核 | `$RS_REPORT_ROOT/optimized_classification/{run_id}/run-manifest.json` 与运行证据目录 |
 
-`environment-optimized.yml` 是拟新增的离线科学环境声明，由 C00 核验 Python 3.11、GDAL/Rasterio、scikit-learn 及新增的 scikit-image、LightGBM、CatBoost 和 PyDenseCRF 组合，记录实际可复现版本。沿用 F 盘环境和缓存约定。Windows 环境的 PyDenseCRF 构建与导入是 G0/G2 的实测项。
+当时拟以 `environment-optimized.yml` 单列优化版环境；后续统一由仓库根目录的 [environment.yml](../../../environment.yml) 声明，Windows 安装使用锁文件。C00 负责核验 Python 3.11、GDAL/Rasterio、scikit-learn 及新增的 scikit-image、LightGBM、CatBoost 和 PyDenseCRF 组合，记录实际可复现版本。沿用 F 盘环境和缓存约定。Windows 环境的 PyDenseCRF 构建与导入是 G0/G2 的实测项。
 
 ## 4 工作包与交接
 

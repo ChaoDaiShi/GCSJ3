@@ -1,26 +1,18 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarDays, Check, Clock3, Database, Focus, GitCompareArrows, Layers3, Radio, ScanLine, ShieldAlert } from '@lucide/vue'
 import MapCanvas from '../components/MapCanvas.vue'
 import { useReleaseStore } from '../stores/release'
-import { getResource } from '../services/api'
+import { useReleaseData } from '../services/useReleaseData'
 import type { ExpansionData } from '../types/api'
 
 const release = useReleaseStore()
 const manifest = computed(() => release.manifest)
 const published = computed(() => manifest.value?.release_state === 'published')
-const expansion = computed(() => manifest.value?.resources?.expansion)
-const district = ref<ExpansionData['district'] | null>(null)
-watch(expansion, async (resource, _, onCleanup) => {
-  district.value = null
-  if (resource?.status !== 'ready' || !resource.path) return
-  const request = new AbortController()
-  onCleanup(() => request.abort())
-  district.value = await getResource<ExpansionData>(resource.path, request.signal)
-    .then(data => request.signal.aborted ? null : data.district)
-    .catch(() => null)
-}, { immediate: true })
+const { data: expansion } = useReleaseData<ExpansionData>('expansion')
+const district = computed(() => expansion.value?.district)
+const resourceStatus = (key: string) => manifest.value?.resources[key]?.status === 'ready' ? '已发布' : '待发布'
 </script>
 
 <template>
@@ -44,7 +36,7 @@ watch(expansion, async (resource, _, onCleanup) => {
       </article>
       <article class="metric-cell">
         <div class="metric-top"><span>分析方案</span><Layers3 :size="16" /></div>
-        <strong>原有 <i>+</i> 增强</strong><small>保留五类 RF · 独立对照文档方案</small>
+        <strong>原有 <i>+</i> 增强</strong><small>四类像元 RF 与对象 Stacking</small>
       </article>
       <article class="metric-cell">
         <div class="metric-top"><span>统计单元</span><Focus :size="16" /></div>
@@ -109,9 +101,9 @@ watch(expansion, async (resource, _, onCleanup) => {
         <div class="panel-heading"><div><div class="section-kicker">研究设计 <span>04 / METHOD</span></div><h2>分析流程</h2></div><span class="year-tag">2021 边界基准</span></div>
         <div class="method-steps">
           <div class="method-step"><span class="step-index">01</span><span class="step-line"></span><div><strong>共同输入与独立留出</strong><small>同年份 · 同网格 · 冻结样本</small></div><span class="step-state">共同口径</span></div>
-          <div class="method-step"><span class="step-index">02</span><span class="step-line"></span><div><strong>两套分类流程</strong><small>原有五类 RF · OBIA-Stacking 方案</small></div><span class="step-state">独立保留</span></div>
-          <div class="method-step"><span class="step-index">03</span><span class="step-line"></span><div><strong>精度与变化评价</strong><small>独立留出 · 共同有效网格</small></div><span class="step-state">待核验</span></div>
-          <div class="method-step"><span class="step-index">04</span><span class="step-line"></span><div><strong>统计与解释对照</strong><small>街镇扩张 · 地形交通 · 驱动因子</small></div><span class="step-state">待发布</span></div>
+          <div class="method-step"><span class="step-index">02</span><span class="step-line"></span><div><strong>两套分类流程</strong><small>四类像元 RF · 对象 Stacking</small></div><span class="step-state">独立保留</span></div>
+          <div class="method-step"><span class="step-index">03</span><span class="step-line"></span><div><strong>精度与变化评价</strong><small>空间分组留出 · 共同有效网格</small></div><span class="step-state">{{ resourceStatus('accuracy') }}</span></div>
+          <div class="method-step"><span class="step-index">04</span><span class="step-line"></span><div><strong>统计与解释对照</strong><small>街镇扩张 · 地形水文 · 驱动因子</small></div><span class="step-state">{{ resourceStatus('expansion') }}</span></div>
         </div>
         <div class="timeline-foot"><span><ArrowDownRight :size="14" />数据口径以发布批次来源记录为准</span><RouterLink to="/results">查看成果规范 <ArrowRight :size="13" /></RouterLink></div>
       </article>

@@ -243,6 +243,10 @@ def refine_classification(
         prob_arr = prob_src.read()  # shape (4, height, width)
 
     probs_valid = prob_arr[:, valid_rows, valid_cols].astype(np.float32)  # shape (4, n_valid)
+    if (not np.isfinite(probs_valid).all() or np.any(probs_valid < 0)
+            or not np.allclose(probs_valid.sum(axis=0), 1.0, atol=1e-4)):
+        tracemalloc.stop()
+        raise ValueError("有效掩膜内存在缺测或未归一化的四类概率，无法进行 DenseCRF 推断")
     unary_energy = -np.log(np.maximum(probs_valid, unary_min_prob)).astype(np.float32)
 
     # 4. 读取 22 维特征栅格中的双边参考通道 (NIR/Red/Green)
@@ -252,17 +256,8 @@ def refine_classification(
         if not band_name_to_idx:
             band_name_to_idx = {name.lower(): i + 1 for i, name in enumerate(FEATURE_NAMES)}
 
-        nir_band_idx = band_name_to_idx.get("nir", 4)
-        red_band_idx = band_name_to_idx.get("red", 3)
-        green_band_idx = band_name_to_idx.get("green", 2)
-
-        nir_data = feat_src.read(nir_band_idx)
-        red_data = feat_src.read(red_band_idx)
-        green_data = feat_src.read(green_band_idx)
-
-    nir_valid = nir_data[valid_rows, valid_cols].astype(np.float32)
-    red_valid = red_data[valid_rows, valid_cols].astype(np.float32)
-    green_valid = green_data[valid_rows, valid_cols].astype(np.float32)
+        indices = [band_name_to_idx[name.lower()] for name in bilateral_bands]
+        spectral_values = [feat_src.read(index)[valid_rows, valid_cols] for index in indices]
 
     # 5. 构建空间核与双边核特征 (扣去网格原点投影米坐标)
     res_m = float(inputs.key.resolution_m)
@@ -275,12 +270,10 @@ def refine_classification(
     ]).astype(np.float32)
 
     feats_bilateral = np.vstack([
-        # 前两行约束空间距离，后三行约束反射率差异。对应尺度越大，核对该维差异越宽容。
+        # 前两行约束空间距离，其余行按配置的波段顺序约束反射率差异。对应尺度越大，核对该维差异越宽容。
         x_coords / bilateral_spatial_sigma_m,
         y_coords / bilateral_spatial_sigma_m,
-        nir_valid / bilateral_spectral_sigma,
-        red_valid / bilateral_spectral_sigma,
-        green_valid / bilateral_spectral_sigma,
+        *(channel / bilateral_spectral_sigma for channel in spectral_values),
     ]).astype(np.float32)
 
     # 6. DenseCRF 推断
@@ -333,7 +326,7 @@ def refine_classification(
     postprocess_stats = {
         # implementation 记录实际参与推断的后端。elapsed_seconds 是本步骤用时。
         # peak_memory_mb 由 tracemalloc 获取，表示受其跟踪的 Python 分配峰值。
-        # parameters 记录超参数，bilateral_bands 登记通道配置，此实现实际固定读近红外、红光、绿光。
+        # parameters 记录超参数，bilateral_bands 登记通道配置，按此顺序构建光谱核。
         "method": "densecrf",
         "implementation": impl_name,
         "year": int(inputs.key.year),

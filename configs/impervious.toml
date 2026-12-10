@@ -1,0 +1,54 @@
+# 独立实验批次；沿用工程 30 m 网格，但不替换既有四类产品。
+seed = 32648
+block_pixels = 67              # 约 2.01 km；整块留出在抽样和训练之前冻结
+guard_pixels = 3               # 留出块边界外禁用 90 m 的训练像元
+holdout_fraction = 0.25
+patch_cap = 6
+spacing_pixels = 3
+esa_purity = 0.80
+certainty = 0.65               # 拒判区为 (0.35, 0.65)，分数不是校准概率
+train_review_per_stratum = 40
+holdout_per_stratum = 60
+holdout_difficult_per_stratum = 25
+
+[scenes."1992"]
+date = "1992-09-01"
+path = "raw/landsat/1992/level2/LT05_L2SP_129039_19920901_20200914_02_T1"
+
+[scenes."2021"]
+date = "2021-07-31"
+path = "raw/landsat/2021/level2/LC08_L2SP_129039_20210731_20210804_02_T1"
+
+[scenes."2021_winter"]
+date = "2021-02-05"
+path = "raw/landsat/2021/level2/LC08_L2SP_129039_20210205_20210303_02_T1"
+
+[labels.clcd_1992]
+path = "raw/reference_maps/raster/impervious_subsets/clcd_1992.tif"
+source = "https://zenodo.org/api/records/15853565/files/CLCD_v01_1992_albert.tif/content"
+edition = "CLCD Zenodo 15853565"
+
+[labels.clcd_2021]
+path = "raw/reference_maps/raster/impervious_subsets/clcd_2021.tif"
+source = "https://zenodo.org/api/records/15853565/files/CLCD_v01_2021_albert.tif/content"
+edition = "CLCD Zenodo 15853565"
+
+[labels.glc_1990]
+path = "raw/reference_maps/raster/impervious_subsets/glc_1990.tif"
+source = "https://data.source.coop/portolan-mirrors/glc-fcs30d/glc_fcs30d/1990/E100-E105/1990-E100N35/1990-E100N35.tif"
+edition = "GLC_FCS30D v2 (Zenodo 15063683), COG 镜像"
+
+[labels.glc_1995]
+path = "raw/reference_maps/raster/impervious_subsets/glc_1995.tif"
+source = "https://data.source.coop/portolan-mirrors/glc-fcs30d/glc_fcs30d/1995/E100-E105/1995-E100N35/1995-E100N35.tif"
+edition = "GLC_FCS30D v2 (Zenodo 15063683), COG 镜像"
+
+[labels.glc_2021]
+path = "raw/reference_maps/raster/impervious_subsets/glc_2021.tif"
+source = "https://data.source.coop/portolan-mirrors/glc-fcs30d/glc_fcs30d/2021/E100-E105/2021-E100N35/2021-E100N35.tif"
+edition = "GLC_FCS30D v2 (Zenodo 15063683), COG 镜像"
+
+[labels.worldcover_2021]
+path = "raw/reference_maps/raster/WorldCover-v200/ESA_WorldCover_10m_2021_v200_N30E102_Map.tif"
+source = "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N30E102_Map.tif"
+edition = "ESA WorldCover 2021 v200"

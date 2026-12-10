@@ -1,4 +1,6 @@
-# 环境变量、依赖与 Windows 环境
+# 环境变量与早期 Windows 环境记录
+
+安装和运行请先看 [F 盘项目环境与依赖安装](14-project-environment.md)。第 3 节保留早期环境记录；旧 `rs-city` 前缀不再是项目默认路径。
 
 ## 1. 三种配置的位置
 
@@ -66,7 +68,7 @@ python -m osgeo_utils.gdal_pansharpen --help
 conda list --explicit | Set-Content -LiteralPath .\reports\acceptance\environment-win-64.txt -Encoding utf8
 ```
 
-## 3.1 本机实际安装记录（2026-11-05）
+### 3.1 本机实际安装记录（2026-11-05）
 
 本机没有 conda/mamba，也没有 QGIS；实际用 **micromamba** 从 conda-forge 建了独立环境，未改动 C 盘安装。
 
@@ -107,8 +109,6 @@ $env:RS_CITY_PREFIX = 'D:\conda\envs\rs-city'   # 指向自己的 rs-city 前缀
 
 ---
 
-## 4. 后续运行方式
+## 4. 当前运行入口
 
-开发完成且真实输入到位后，统一从仓库根目录运行五个脚本。参数契约见[公共契约](03-contracts.md)。当前执行会因为入口尚不存在而失败，因此本次不运行这些业务命令。
-
-不需要 npm、Docker、CUDA、PyTorch、数据库或服务器。GDAL_DATA/PROJ_DATA 不手写到其他软件目录，使用所激活 conda 环境自带配置。
+基线和优化分类见 [源码与运行入口](../src/README.md)。需要浏览已导出的成果时，按 [前端说明](../web/README.md) 启动。

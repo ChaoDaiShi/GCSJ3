@@ -48,6 +48,7 @@ const fileSize = (bytes: number) => bytes >= 1024 ** 2
       <button class="outline-button" @click="release.refresh()"><RefreshCw :size="15" />刷新清单</button>
     </div>
     <div class="results-toolbar"><span>{{ release.manifest?.run_id || '尚无成果批次' }}</span><span class="results-count">{{ files.length }} 项可下载</span></div>
+    <p v-if="release.manifest?.resources.impervious?.status === 'ready'"><RouterLink to="/impervious" class="text-link">不透水面实验 · 查看两期分类图、误报对照与下载</RouterLink></p>
     <div v-if="loading || error || !files.length" class="comparison-notice">{{ error || (loading ? '正在读取成果索引' : '当前批次暂无可下载文件') }}</div>
     <section v-for="group in groups.filter(item => item.files.length)" :key="group.title" class="artifact-group">
       <div class="artifact-heading"><component :is="group.icon" :size="17" /><h2>{{ group.title }}</h2><span>{{ group.files.length }}</span></div>

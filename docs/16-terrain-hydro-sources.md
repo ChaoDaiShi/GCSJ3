@@ -52,7 +52,7 @@ data/processed/optimized_classification/{year}/{resolution}m/
 ```powershell
 . .\activate-rs-city.ps1
 # 先将已校验原件及本次下载记录放到对应 data/raw、reports/data 目录。
-python tools/prepare_terrain_hydro_sources.py
+python tools/features/terrain_hydro/prepare_terrain_hydro_sources.py
 python -m rs_urban.optimized_classification.terrain_hydro --resolution 30
 python -m rs_urban.optimized_classification.terrain_hydro --resolution 15
 ```

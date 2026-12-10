@@ -9,6 +9,7 @@ export default createRouter({
     return saved ?? (to.name !== from.name ? { top: 0 } : undefined)
   },
   routes: [
+    { path: '/impervious', name: 'impervious', component: () => import('./views/ImperviousView.vue'), meta: { title: '不透水面分类', section: '模型评价' } },
     { path: '/workbench', name: 'workbench', component: () => import('./views/WorkbenchView.vue'), meta: { title: '分析工作台', section: '工作台' } },
     { path: '/', name: 'overview', component: OverviewView, meta: { title: '项目总览', section: '工作台' } },
     { path: '/comparison', name: 'comparison', component: () => import('./views/ComparisonView.vue'), meta: { title: '方法对比', section: '工作台' } },

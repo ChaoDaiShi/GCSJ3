@@ -33,7 +33,7 @@ python -m pip install -r requirements.txt
 python -m pip check
 ```
 
-`requirements.txt` 是 Python 依赖入口。Windows 上不能仅在任意系统 Python 中执行这条 pip 命令就认为 GDAL 和 DenseCRF 的原生环境已经就绪；先运行项目安装脚本。`requirements-lock.txt` 记录本次实际 Python 包版本，`conda-win-64.lock.txt` 固定原生包的具体构建，仅用于 Windows x64。`environment.yml` 和 `environment-optimized.yml` 保留可维护的直接依赖声明；本次安装采用原生构建锁，避免重建时更换 GIS ABI 组合。
+`requirements.txt` 是 Python 依赖入口。Windows 上不能仅在任意系统 Python 中执行这条 pip 命令就认为 GDAL 和 DenseCRF 的原生环境已经就绪；先运行项目安装脚本。`requirements-lock.txt` 记录本次实际 Python 包版本，`conda-win-64.lock.txt` 固定原生包的具体构建，仅用于 Windows x64。`environment.yml` 汇总基线与优化版的 Conda 直接依赖；Windows 安装脚本使用 `conda-win-64.lock.txt` 固定原生库构建。
 
 安装脚本使用 `F:/rs-tools/bin/micromamba-2.0.5.exe`，工具来源为官方分发：
 
@@ -74,6 +74,8 @@ data/processed/optimized_classification/{year}/{resolution}m/
 ```powershell
 python -B -m pytest -q -ra -p no:cacheprovider --basetemp F:/rs-tools/tmp/gcsj3-project-tests
 ```
+
+### 2026-11-18 的安装与部分特征检查记录
 
 实际安装和检查证据见 `reports/data/2026-11-18-project-environment.json`、`reports/data/2026-11-18-partial-features.json` 及 `.cache/optimized-features-environment/`。真实原始数据缺失导致的验收失败与软件错误分开记录。
 

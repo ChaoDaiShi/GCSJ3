@@ -16,8 +16,11 @@ qgis/
 │   ├── check_project.py            # 独立检查工程完整性、CRS、相对路径、图层有效性与布局声明
 │   ├── export_layouts.py           # 4 张标准专题图 (300 dpi) 批量导出与模板校验
 │   └── join_statistics.py          # 街镇与变化统计表字符串 unit_id 严格关联 (W19 切片)
+├── tools/                          # QGIS 控制台中的样本标注辅助工具
+│   ├── load_annotation_layers.py   # 加载人工标注图层
+│   └── load_candidates_for_review.py # 加载候选面供核查
 ├── styles/                         # 标准 QML 渲染样式库
-│   ├── lulc_5class.qml             # 土地利用 5 类离散色表 (1建设, 2耕地, 3其他植被, 4水域, 5裸地, 0透明)
+│   ├── lulc_4class.qml             # 土地利用 4 类离散色表 (1建设, 2耕地, 3林草, 4水体, 0透明)
 │   ├── change_4class.qml           # 4 类变化色表 (1持续建设, 2新增建设, 3减少建设, 4持续非建, 0透明)
 │   ├── townships.qml               # 街镇行政边界描边与注记样式
 │   ├── township_intensity.qml      # 街镇年均建设用地扩张强度分级渲染样式
@@ -81,7 +84,7 @@ import sys
 from pathlib import Path
 
 # 获取项目根目录
-project_root = Path(r"E:\工程实践3")
+project_root = Path(r"F:\工程实践3")
 sys.path.insert(0, str(project_root / "qgis" / "scripts"))
 
 from build_project import build_project

@@ -1,6 +1,5 @@
 """阶段 C06: 基于对象的四分类 Stacking 集成学习与概率图回填模块。
 
-依据 2026-11-10 优化分类并发开发计划 (C06 契约规范)，读取纯净对象特征表 (train_objects.csv)，
 采用 StratifiedGroupKFold 显式生成物化分组折索引 (folds.csv)，构建由随机森林、LightGBM、
 CatBoost 作为基学习器与逻辑回归作为元模型的 Stacking 分类器，在对象级拟合后推断全区
 有效对象 (object_features.csv) 四类后验概率，并回填至 SLIC 超像素像元网格生成 Float32
@@ -38,6 +37,27 @@ from rs_urban.optimized_classification.contracts import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _write_probabilities(segments: Path, ids: np.ndarray, probabilities: np.ndarray, output: Path) -> None:
+    """按 256×256 窗口回填，内存占用与对象数和窗口大小有关，与最大对象编号无关。"""
+    order = np.argsort(ids)
+    keys = ids[order]
+    if len(keys) == 0 or keys[0] <= 0 or np.any(np.diff(keys) == 0):
+        raise ValueError("对象特征表需要唯一的正整数 segment_id")
+    values = probabilities[order].astype("float32")
+    with rasterio.open(segments) as src:
+        profile = dict(src.meta, count=len(CLASS_ORDER), dtype="float32", nodata=-9999.0,
+                       tiled=True, blockxsize=256, blockysize=256, compress="deflate")
+        with rasterio.open(output, "w", **profile) as dst:
+            dst.descriptions = tuple(map(str, CLASS_ORDER))
+            for _, window in dst.block_windows(1):
+                segment = src.read(1, window=window)
+                pos = np.minimum(np.searchsorted(keys, segment), len(keys) - 1)
+                known = segment == keys[pos]
+                block = np.full((len(CLASS_ORDER), *segment.shape), -9999, dtype="float32")
+                block[:, known] = values[pos[known]].T
+                dst.write(block, window=window)
 
 
 def train_predict_stacking(
@@ -224,7 +244,7 @@ def train_predict_stacking(
         cv=splits,  # 使用已有的空间分组折索引生成折外预测。
         stack_method=stack_method,  # predict_proba 提供各类概率。
         passthrough=passthrough,  # 当前为 False，第二层不拼接原始 22 维特征。
-        n_jobs=-1,  # 外层并行拟合基模型及计算折外预测。
+        n_jobs=1,  # 基模型内部已并行；顺序调度各折，避免多层同时占满 CPU。
     )
 
     # 拟合并核验四分类类别编码
@@ -253,37 +273,9 @@ def train_predict_stacking(
         raise ValueError("Predicted probabilities across classes do not sum to 1.0.")
 
     # 6. 将对象概率按 segment_id 回填至栅格像元
-    with rasterio.open(objects.segments) as seg_src:
-        seg_meta = seg_src.meta.copy()
-        seg_arr = seg_src.read(1)
-
-    height, width = seg_arr.shape
-    prob_raster = np.full((len(CLASS_ORDER), height, width), -9999.0, dtype=np.float32)
-
-    all_seg_ids = all_features_df["segment_id"].to_numpy(dtype=int)
-    max_seg_id = int(all_seg_ids.max()) if len(all_seg_ids) > 0 else 0
-
-    lut = np.full((max_seg_id + 1, len(CLASS_ORDER)), -9999.0, dtype=np.float32)
-    # 查询表的行号就是对象 ID，列是固定类别顺序。同一对象内像元获得相同的初始概率。
-    lut[all_seg_ids] = probs_all.astype(np.float32)
-
-    valid_pixel_mask = (seg_arr > 0) & (seg_arr <= max_seg_id)
-    mapped_mask = valid_pixel_mask & (lut[seg_arr, 0] != -9999.0)
-
-    # 批量回填 4 个波段
-    prob_raster[:, mapped_mask] = lut[seg_arr[mapped_mask]].T
-
-    # 7. 写出四波段 Float32 probabilities.tif
     prob_path = target_dir / "probabilities.tif"
-    prob_meta = seg_meta.copy()
-    prob_meta.update(
-        count=len(CLASS_ORDER),
-        dtype=rasterio.float32,
-        nodata=-9999.0,
-    )
-    with rasterio.open(prob_path, "w", **prob_meta) as dst:
-        dst.write(prob_raster)
-        dst.descriptions = [str(c) for c in CLASS_ORDER]
+    _write_probabilities(objects.segments, all_features_df["segment_id"].to_numpy(dtype=int),
+                         probs_all, prob_path)
 
     # 8. 保存模型与元数据 model.joblib 与 model.json
     model_path = target_dir / "model.joblib"

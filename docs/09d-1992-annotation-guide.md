@@ -96,7 +96,7 @@
 ```powershell
 cd E:\工程实践3\GCSJ3
 . .\activate-rs-city.ps1
-python -X utf8 tools\validate_annotations.py --year 1992
+python -X utf8 tools\samples\annotation\validate_annotations.py --year 1992
 ```
 
 期望输出：

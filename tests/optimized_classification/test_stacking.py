@@ -253,3 +253,24 @@ def test_train_predict_stacking_workflow(tmp_path: Path) -> None:
     assert pred_probs.shape == (4, 4)
     pred_classes = np.argmax(pred_probs, axis=1) + 1
     assert np.array_equal(pred_classes, np.array([1, 2, 3, 4])), "Predicted classes should match profiles"
+
+
+def test_sparse_segments_keep_unmodelled_pixels_as_nodata():
+    from rs_urban.optimized_classification.stacking import _write_probabilities
+    import tempfile
+    from rasterio.transform import from_origin
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        grid = np.array([[1, 0, 7], [1000000, 7, 1000001]], dtype=np.uint32)
+        with rasterio.open(root/"segments.tif", "w", driver="GTiff", width=3, height=2,
+                           count=1, dtype=grid.dtype, nodata=0, crs="EPSG:32648",
+                           transform=from_origin(400000, 3400000, 30, 30)) as ds:
+            ds.write(grid, 1)
+        probabilities = np.array([[.1, .2, .3, .4], [.4, .3, .2, .1]], dtype=np.float32)
+        _write_probabilities(root/"segments.tif", np.array([1000000, 1]), probabilities, root/"out.tif")
+        with rasterio.open(root/"out.tif") as ds:
+            arr = ds.read()
+            np.testing.assert_array_equal(arr[:, 1, 0], probabilities[0])
+            np.testing.assert_array_equal(arr[:, 0, 0], probabilities[1])
+            assert (arr[:, (grid == 0) | (grid == 7) | (grid == 1000001)] == ds.nodata).all()

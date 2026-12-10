@@ -62,5 +62,5 @@
 
 ```powershell
 . .\activate-rs-city.ps1
-python -X utf8 tools\self_radiometric_correction.py
+python -X utf8 tools\imagery\calibration\self_radiometric_correction.py
 ```

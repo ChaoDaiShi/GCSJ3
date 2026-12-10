@@ -26,6 +26,7 @@ const navigation = [
   { label: '时空地图', to: '/map', icon: MapIcon },
   { label: '街镇扩张', to: '/expansion', icon: BarChart3 },
   { label: '分类精度', to: '/accuracy', icon: ShieldCheck },
+  { label: '不透水面分类', to: '/impervious', icon: Layers3 },
   { label: '地类转移', to: '/transitions', icon: Waypoints },
   { label: '驱动因素', to: '/drivers', icon: Sparkles },
   { label: '地形与洪涝', to: '/terrain', icon: Mountain },

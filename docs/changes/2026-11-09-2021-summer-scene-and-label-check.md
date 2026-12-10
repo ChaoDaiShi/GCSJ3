@@ -47,7 +47,7 @@
 
 ## 4. 已生成的候选面
 
-脚本：`tools/make_urban_candidates.py`。判据（与方案 §3.3 一致）：
+脚本：`tools/samples/candidates/make_urban_candidates.py`。判据（与方案 §3.3 一致）：
 
 - NDVI < 0.30；NDBI > −0.05；MNDWI < 0（排除水体）；
 - 3×3 开运算后连片 ≥ 3 ha；
@@ -77,5 +77,5 @@
 ## 6. 复现命令
 
 ```powershell
-python -X utf8 tools\make_urban_candidates.py
+python -X utf8 tools\samples\candidates\make_urban_candidates.py
 ```

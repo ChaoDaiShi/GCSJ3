@@ -97,7 +97,7 @@ if cand.isValid():
     project.addMapLayer(cand)
     print(f"候选面 {cand.featureCount()} 个已加载")
 else:
-    print("候选面打不开，先运行 tools/make_sample_candidates.py")
+    print("候选面打不开，先运行 tools/samples/candidates/make_sample_candidates.py")
 
 if iface and cand.isValid():
     iface.setActiveLayer(cand)

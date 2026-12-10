@@ -47,7 +47,7 @@
 
 ## 补充：PIFs 相对辐射归一化诊断
 
-模块 A 里原本标记「未做」的 PIFs 归一化，同日补做了诊断（`tools/pif_radiometric_check.py`）：
+模块 A 里原本标记「未做」的 PIFs 归一化，同日补做了诊断（`tools/imagery/calibration/pif_radiometric_check.py`）：
 
 - 伪不变点：两期同地类的斑块内部像元（稳定硬化 3343、稳定水体 215；稳定植被 46828 仅作交叉核对）；
 - 指数偏差（2021−1992）：硬化组 NDVI −0.0195、NDBI +0.1032、MNDWI −0.0913、BSI +0.0528；

@@ -2,29 +2,24 @@
 
 本入口对应团队分工中的 B 分类、C 多维扩张分析、D 制图报告。A 的默认 19 维特征和原有 01—05 流程不变。优化文档中的示范结论、目标精度、其他区县案例不作为新都区计算结果。
 
-## 本机状态（2026-11-12）
+## 实施记录（2026-11-12）
 
-仓库已更新至 `29363ab`。当前机器的真实影像、样本、特征、DEM、分类栅格与边界目录均只有占位文件，不能据历史文字报告复现实景结果。LightGBM、CatBoost、scikit-image、pydensecrf 尚未安装。新入口已执行，生成本机缺口清单及待运行报告，没有生成替代影像或研究数值。
+当时仓库更新至 `29363ab`。该工作副本的真实影像、样本、特征、DEM、分类栅格与边界目录均只有占位文件，不能据历史文字报告复现实景结果。LightGBM、CatBoost、scikit-image、pydensecrf 尚未安装。新入口已执行，生成本机缺口清单及待运行报告，没有生成替代影像或研究数值。
 
-原项目要求新环境和缓存放 F 盘；本机无 F 盘。本次使用现有 D 盘 rs-city 环境和其临时目录，没有新建环境或改动 C 盘安装。
+后续已迁入 [F 盘项目环境](14-project-environment.md) 并接入真实交付；实景对照结果见 [分类算法对照](17-classification-comparison.md)。
 
 ## 命令
 
-在仓库根目录、现有 rs-city 环境执行：
+在仓库根目录执行：
 
 ```powershell
+. .\activate-rs-city.ps1
 python -B src/06_bcd.py --step check
 python -B src/06_bcd.py --step classify --methods svm rf
 python -B src/06_bcd.py --step classify --methods stacking
 python -B src/06_bcd.py --step analyze --source baseline
 python -B src/06_bcd.py --step render --source baseline
 python -B src/06_bcd.py --step all
-```
-
-使用本机已有环境的完整命令：
-
-```powershell
-& 'D:\rs-tools\bin\micromamba.exe' run --prefix 'D:\rs-tools\envs\rs-city' python -B src/06_bcd.py --step all
 ```
 
 共用原有 `--config`、`--env-file`；新增 `--bcd-config configs/bcd.toml`、`--year 1992 2021`、`--methods`、`--source`。相对配置路径以仓库根目录解析。退出码 0 表示请求的阶段完成，2 表示存在待补输入/依赖；计算异常直接报错，不自动替换算法。
@@ -112,8 +107,8 @@ reports/bcd/{readiness.json,run.json,figures.json,report.md,accuracy_*.json}
 ## 验证
 
 ```powershell
-python -B -m pytest tests/unit -q -p no:cacheprovider --basetemp D:/rs-tools/tmp/bcd-unit
-python -B -m pytest tests/integration/test_pipeline.py -q -k 'not real' -p no:cacheprovider --basetemp D:/rs-tools/tmp/bcd-integration
+python -B -m pytest tests/unit -q -p no:cacheprovider --basetemp F:/rs-tools/tmp/bcd-unit
+python -B -m pytest tests/integration/test_pipeline.py -q -k 'not real' -p no:cacheprovider --basetemp F:/rs-tools/tmp/bcd-integration
 ```
 
 新增测试用例覆盖空间组隔离、NoData 计错、CVA 候选比例、LEI 外环及 50 阈值、精确转移面积、含孔洞面积椭圆、景观邻接、q/交互和完整 B→C→D 微型流程。合成图仅存 pytest 临时目录，不是新都区成果；六组图已经过像素非空检查和目视检查。

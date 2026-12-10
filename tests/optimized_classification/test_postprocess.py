@@ -111,6 +111,22 @@ def test_densecrf_class_math_properties() -> None:
     assert np.allclose(col_sums, 1.0, atol=1e-5)
 
 
+def test_refine_rejects_missing_probabilities_inside_observed_area(tmp_path: Path) -> None:
+    ctx = make_case(tmp_path / "case")
+    directory = ctx.data / "processed/optimized_classification/2021/30m"
+    inputs = Inputs(GridKey(2021, 30), directory/"features.tif", directory/"valid_features.tif",
+                    directory/"grid.json", directory/"features.json")
+    files = _setup_synthetic_probabilities(inputs, tmp_path/"stacking")
+    with rasterio.open(inputs.valid_mask) as ds:
+        row, col = np.argwhere(ds.read(1) == 1)[0]
+    with rasterio.open(files.probabilities, "r+") as ds:
+        data = ds.read()
+        data[:, row, col] = ds.nodata
+        ds.write(data)
+    with pytest.raises(ValueError, match="四类概率"):
+        refine_classification(ctx, inputs, files, tmp_path/"result")
+
+
 def test_refine_zero_pairwise_matches_argmax(tmp_path: Path) -> None:
     """验证当空间与双边成对势权重均为 0 时，后处理输出严格等于 argmax(P) + 1。"""
     ctx = make_case(tmp_path / "case")

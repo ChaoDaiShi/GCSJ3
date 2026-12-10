@@ -255,7 +255,7 @@ E:\工程实践3\GCSJ3\data\processed\boundaries\xindu_2021.gpkg
 ```powershell
 cd E:\工程实践3\GCSJ3
 . .\activate-rs-city.ps1
-python -X utf8 tools\validate_annotations.py --year 2021
+python -X utf8 tools\samples\annotation\validate_annotations.py --year 2021
 ```
 
 ### 5.2 看懂输出
@@ -294,7 +294,7 @@ python -X utf8 tools\validate_annotations.py --year 2021
 ### 6.1 导入标注
 
 ```powershell
-python -X utf8 tools\import_annotations.py --year 2021
+python -X utf8 tools\samples\annotation\import_annotations.py --year 2021
 ```
 
 脚本会做四件事：
@@ -405,8 +405,8 @@ outputs/rasters/
 
 | 用途 | 命令 |
 | --- | --- |
-| 校验标注 | `python -X utf8 tools\validate_annotations.py --year 2021` |
-| 导入标注 | `python -X utf8 tools\import_annotations.py --year 2021` |
+| 校验标注 | `python -X utf8 tools\samples\annotation\validate_annotations.py --year 2021` |
+| 导入标注 | `python -X utf8 tools\samples\annotation\import_annotations.py --year 2021` |
 | 生成样本 | `python -X utf8 src\02_samples.py --config configs\project.toml --env-file .env --year 2021` |
 | 分类 | `python -X utf8 src\03_classify.py --config configs\project.toml --env-file .env --year 2021` |
 | 精度评价 | `python -X utf8 src\04_evaluate.py --config configs\project.toml --env-file .env --year 2021` |

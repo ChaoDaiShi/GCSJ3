@@ -1,12 +1,17 @@
 # 新都遥感前端
 
-Vue 3 + TypeScript + Vite 的独立前端应用，读取后端 API 契约 v1。页面按路由拆分，发布清单集中存放在 Pinia store，HTTP 访问集中在 `src/services/api.ts`。
+在「成果中心」或侧栏打开「不透水面分类」即可进入 `/impervious`。运行 `python -B tools/web/publish_impervious.py outputs/impervious/xindu-20261210-v2` 将该实验的地图和统计接入本机已有发布批次。页面可切换年份与拒判口径，冻结判读点留在 QGIS 工程中。详见[分类实验说明](../docs/18-impervious-label-first.md)。
+
+Vue 3 + TypeScript + Vite 的独立前端应用，默认读取本机导出的静态成果，数据格式遵循 API v1 契约。页面按路由拆分，发布清单集中存放在 Pinia store，HTTP 访问集中在 `src/services/api.ts`。
 
 ## 启动
 
+在 `web/` 下执行：
+
 ```powershell
-npm install
-npm run dev
+$env:npm_config_cache = 'F:\rs-tools\cache\npm'
+npm.cmd ci
+npm.cmd run dev
 ```
 
 默认访问 `http://localhost:5173`。默认 API 地址为同源 `/api/v1/`；可在页面左侧「接口设置」中改为后端地址。跨域部署时，后端需允许当前前端源访问。
@@ -17,14 +22,14 @@ npm run dev
 
 ```powershell
 . .\activate-rs-city.ps1
-python tools/export_web_results.py
+python -B tools/web/export_web_results.py
 ```
 
-此命令以本机 `xindu-manual-20261123` 批次为源，生成 `web/public/api/v1/` 中的静态成果。文件随本地构建供页面读取并留在 Git 之外。地图切换 1992、2021 或变化图，也可单独开关研究区、九街镇和河网。成果中心提供图件、统计、TIFF 与报告的本地下载。
+仅验证导出或另存成果时，可用 `--out` 指定其他目录。此命令以本机 `xindu-manual-20261123` 批次为源，生成 `web/public/api/v1/` 中的静态成果。文件随本地构建供页面读取并留在 Git 之外。地图切换 1992、2021 或变化图，也可单独开关研究区、九街镇和河网。成果中心提供图件、统计、TIFF 与报告的本地下载。
 
 15 m 评价单独展示。地类转移按行政边界精确裁切，暴露和景观专题按 30 m 像元中心统计。暴露分析以 200/500 m 河距和研究区 TWI 第 80 百分位筛查。驱动因素采用可比覆盖不低于 80% 的 500 m 格网，展示现有四个因子的空间关联。政策页提供来源时间轴，功能区叠加等待带年份和来源的空间边界。
 
-2026-11-25 复核新增 18/22 维分类消融、地块等权 OA、CRF 前后区级面积对照，以及驱动分层敏感性和分层均值。需要重算消融时，先运行 `python tools/audit_web_batch.py`，再运行成果导出脚本。成果中心从 `reports/2026-11-25-xindu-classification-analysis.pdf` 获取方法报告。
+2026-11-25 复核新增 18/22 维分类消融、地块等权 OA、CRF 前后区级面积对照，以及驱动分层敏感性和分层均值。需要重新训练消融对照并更新本机批次时，先运行 `python -B tools/web/audit_web_batch.py`，再运行成果导出脚本。成果中心从 `reports/2026-11-25-xindu-classification-analysis.pdf` 获取方法报告。
 
 ## 目录
 

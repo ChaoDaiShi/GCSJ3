@@ -21,3 +21,4 @@ catboost>=1.2
 numba>=0.61
 pydensecrf==1.0rc3
 pytest>=8.0
+xgboost==3.1.2

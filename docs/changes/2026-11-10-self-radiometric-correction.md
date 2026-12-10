@@ -6,7 +6,7 @@
 
 ## 实现
 
-`tools/self_radiometric_correction.py`，两条路径：
+`tools/imagery/calibration/self_radiometric_correction.py`，两条路径：
 
 | 年份 | 传感器 | 定标公式 |
 | --- | --- | --- |
@@ -44,7 +44,7 @@ DOS+Rayleigh 变体 NDVI 平均绝对差：1992 0.2203、2021 0.0825（同样不
 | 有效掩膜 | `data/processed/{1992,2021}/valid_selfcal_30m.tif` |
 | 对比报告 | `reports/accuracy/radiometric_selfcheck.md` |
 | 参数与统计 | `reports/accuracy/radiometric_selfcheck.json` |
-| 脚本 | `tools/self_radiometric_correction.py` |
+| 脚本 | `tools/imagery/calibration/self_radiometric_correction.py` |
 
 ## 对既有成果的影响
 
