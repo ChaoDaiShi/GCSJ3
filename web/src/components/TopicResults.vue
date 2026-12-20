@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { getResourceEnvelope } from '../services/api'
-import { useReleaseStore } from '../stores/release'
+import { computed, ref } from 'vue'
 
 type Unit = { unit_id: string; name: string }
-type Transition = { unit_id: string; comparable_area_km2: number; matrix_km2: number[][] }
+type Transition = { unit_id: string; comparable_area_km2: number; coverage_pct?: number; matrix_km2: number[][] }
 type Zone = { unit_id: string; zone_id: string; added_km2: number; share_pct: number | null }
 type FloodRow = {
   unit_id: string; buffer_m: number; zone_type: string; comparable_area_ha: number
@@ -38,34 +36,24 @@ type TopicData = {
 }
 
 const props = defineProps<{ topic: string; payload: Record<string, unknown> }>()
-const release = useReleaseStore()
 const data = computed(() => props.payload as TopicData)
-const classes = ['建设用地', '耕地', '林草', '水体']
+const classes = ['建设用地', '耕地', '林草植被', '水体']
 const unit = ref('510114')
 const year = ref(2021)
 const radius = ref(200)
 const terrainTab = ref<'zones' | 'flood' | 'centroids'>('zones')
-const flood = ref<{ rows: FloodRow[]; twi_threshold: number } | null>(null)
-const floodError = ref(false)
-watch(() => [props.topic, release.manifest?.run_id, release.manifest?.resources.flood?.path] as const,
-  async ([topic, run, path], _, onCleanup) => {
-    flood.value = null
-    floodError.value = false
-    if (topic !== 'terrain' || !path) return
-    const request = new AbortController()
-    onCleanup(() => request.abort())
-    try {
-      const result = await getResourceEnvelope<{ rows: FloodRow[]; twi_threshold: number }>(path, request.signal)
-      if (!request.signal.aborted) {
-        if (result.run_id !== run) throw new Error('水系分析批次不匹配')
-        flood.value = result.data
-      }
-    } catch {
-      if (!request.signal.aborted) floodError.value = true
-    }
-  }, { immediate: true })
+// 河流缓冲统计与地形共用当前模型，切换时保留街镇与缓冲半径。
+const flood = computed(() => props.payload.flood as { rows: FloodRow[]; twi_threshold: number } | undefined)
 
 const transition = computed(() => data.value.rows?.find(row => row.unit_id === unit.value))
+const flows = computed(() => {
+  const matrix = transition.value?.matrix_km2 ?? []
+  return matrix.map((row, i) => {
+    const into = matrix.reduce((sum, source, j) => sum + (i === j ? 0 : source[i]), 0)
+    const out = row.reduce((sum, value, j) => sum + (i === j ? 0 : value), 0)
+    return { name: classes[i], into, out, net: into - out, stable: row[i] }
+  })
+})
 const maxTransition = computed(() => Math.max(1, ...(transition.value?.matrix_km2.flat() || [])))
 const conversion = computed(() => data.value.conversion?.find(row => row.unit_id === unit.value))
 const zones = computed(() => data.value.zone_stats?.filter(row => row.unit_id === unit.value) || [])
@@ -91,13 +79,27 @@ const jointValue = (first: Factor, second: Factor) => first.factor === second.fa
     </div>
 
     <template v-if="topic === 'transitions' && transition">
+      <div class="transfer-summary" aria-live="polite">
+        <strong>建设用地{{ flows[0].net >= 0 ? '净转入' : '净转出' }} {{ number(Math.abs(flows[0].net)) }} km²</strong>
+        <span>转入 {{ number(flows[0].into) }} km²，其中耕地转入 {{ number(transition.matrix_km2[1][0]) }} km²</span>
+        <span>转出 {{ number(flows[0].out) }} km²</span>
+      </div>
       <h2>土地覆盖转移矩阵</h2>
-      <p class="topic-note">行是 1992 年，列是 2021 年。对角线表示地类保持。共同有效面积 {{ number(transition.comparable_area_km2) }} km²。</p>
+      <p class="topic-note">行是 1992 年，列是 2021 年。对角线表示地类保持。两期共同有效面积 {{ number(transition.comparable_area_km2) }} km²<template v-if="transition.coverage_pct != null">，占所选区域的 {{ number(transition.coverage_pct) }}%</template>。缺测格子不计入转移。</p>
       <div class="data-table-wrap"><table class="data-table topic-matrix">
         <thead><tr><th>1992 → 2021 · km²</th><th v-for="name in classes" :key="name">{{ name }}</th></tr></thead>
         <tbody><tr v-for="(row, index) in transition.matrix_km2" :key="index">
           <th scope="row">{{ classes[index] }}</th>
           <td v-for="(value, column) in row" :key="column" :style="{ background: `rgba(45, 126, 98, ${0.5 * value / maxTransition})` }">{{ number(value) }}</td>
+        </tr></tbody>
+      </table></div>
+      <h3>各地类转入与转出</h3>
+      <p class="topic-note">转入按列汇总，转出按行汇总，两项都扣除对角线上的保留面积。净转入用未取整的转入减去转出，结果保留两位小数。</p>
+      <div class="data-table-wrap"><table class="data-table flow-table">
+        <thead><tr><th>地类</th><th>保留 km²</th><th>转入 km²</th><th>转出 km²</th><th>净转入 km²</th></tr></thead>
+        <tbody><tr v-for="row in flows" :key="row.name">
+          <td>{{ row.name }}</td><td>{{ number(row.stable) }}</td><td>{{ number(row.into) }}</td>
+          <td>{{ number(row.out) }}</td><td>{{ number(row.net) }}</td>
         </tr></tbody>
       </table></div>
     </template>
@@ -119,7 +121,7 @@ const jointValue = (first: Factor, second: Factor) => first.factor === second.fa
           <tbody><tr v-for="row in floodRows" :key="row.zone_type"><td>{{ row.zone_type === 'buffer' ? '距河缓冲带' : '缓冲带与高 TWI 交集' }}</td>
             <td>{{ number(row.comparable_area_ha) }}</td><td>{{ number(row.added_ha) }}</td><td>{{ number(row.built_share_1992_pct) }}</td><td>{{ number(row.built_share_2021_pct) }}</td></tr></tbody>
         </table></div>
-        <p v-else class="topic-note">{{ floodError ? '读取河流缓冲统计失败，可刷新后重试。' : '正在读取河流缓冲统计。' }}</p>
+        <p v-else class="topic-note">该单元没有已发布的河流缓冲统计。</p>
       </template>
       <template v-else>
         <h2>全区建设用地面积重心</h2>

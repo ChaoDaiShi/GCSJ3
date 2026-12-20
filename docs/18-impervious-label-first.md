@@ -1,5 +1,55 @@
 # 新都两期不透水面：先做标签，再比较模型
 
+## 单模型对照与输入维度
+
+前端默认对照 MLP 神经网络和 KNN，逻辑回归可在两侧下拉框选择。四类任务以每个 SLIC 对象的 22 项特征均值为输入，包括 6 个反射率波段、7 个指数、3 项共生矩阵纹理、2 项邻域统计及 4 项地形水文变量。不透水面任务使用 17 项像元特征，包括 6 个波段、4 个指数、6 个邻域均值和 1 个近红外邻域标准差。三个模型共享各自任务的训练数据，标准化参数仅由当次训练集拟合。
+
+| 分类器 | 学习方法 | 2021 年 30 m 四类留出 OA | 2021 年不透水面强制分类误报 / 漏报 |
+| --- | --- | ---: | ---: |
+| MLP | 单隐层 32 个 tanh 神经元，L-BFGS 优化，类别平衡 | 56.30% | 32 / 16 |
+| KNN | 标准化特征空间中 7 个邻居按距离加权 | 68.25% | 56 / 9 |
+| 逻辑回归 | 直接学习原始输入的线性判别边界，类别平衡 | 73.28% | 47 / 12 |
+
+四类 OA 使用 12,326 个留出像元。不透水面误报、漏报来自训练区 1,498 个弱标签点的空间四折预测。页面同时给出 0.65 阈值筛选后的共同可判点结果。单模型展示次序只决定打开页面时的对照视图，独立主盲判仍待人工确认。训练和发布见[前端操作说明](../web/README.md)。
+
+## ExtraTrees 对照与高校训练候选
+
+打开前端的「不透水面分类」，在左右下拉框分别选择 ExtraTrees 与邻域 RF。中间按钮交换左右。原始对照结果目录为 `outputs/impervious/xindu-extra-trees-v3/`，新增单模型的完整批次为 `outputs/impervious/xindu-single-models-v4/`。比较沿用 `xindu-20261126-v1` 冻结的训练点和空间四折。候选点另存于 `data/processed/impervious/xindu-university-v1/`，均未参与本次训练或评价。
+
+ExtraTrees 与邻域 RF 共用六波段、四个指数和七项邻域统计。每次分裂时，ExtraTrees 在抽到的特征上随机生成阈值，再选出能最大程度降低基尼不纯度的切分。每棵树使用当前训练折的全部点。两种森林各用 240 棵树，最小叶节点为 2，按类别平衡权重。A、B2、C 三模型一致图沿用原来的成员。方法依据见 [Geurts 等的原论文](https://doi.org/10.1007/s10994-006-6226-1) 和 [scikit-learn 分类器文档](https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.ExtraTreesClassifier.html)。
+
+| 训练区弱标签折外预测 | 共同评价点 | 邻域 RF 误报 / 漏报 | ExtraTrees 误报 / 漏报 |
+| --- | ---: | ---: | ---: |
+| 1992，全部二选一 | 118 | 2 / 1 | 1 / 0 |
+| 1992，双方均通过 0.65 阈值 | 113 | 0 / 0 | 0 / 0 |
+| 2021，全部二选一 | 1,498 | 57 / 14 | 62 / 8 |
+| 2021，双方均通过 0.65 阈值 | 1,415 | 31 / 3 | 31 / 3 |
+
+2021 年强制分类时 ExtraTrees 少漏 6 点，多误报 5 点。拒判后，两个模型分别有 1,433 个可判点，但各有 18 个点仅本模型可判。页面上方按共同可判点比较误报与漏报，下面的表按各方案自身可判点计算指标。切换判定口径时，单年分类图和折外评价同步切换；两期变化统计和 GeoTIFF 下载均按 0.65 出图阈值提供。独立主盲判尚无确认标签，裸土、工地和收割农田的实际误报率待核实。
+
+### 高校公开数据如何用于训练
+
+| 产品 | 数据与出处 | 本项目筛选规则 |
+| --- | --- | --- |
+| 清华大学 CACD-v1 | 1992、2021 年耕地图，30 m，EPSG:4326。[论文](https://essd.copernicus.org/articles/16/2297/2024/) · [扩展版数据](https://zenodo.org/records/16927779) | CACD = 1 与 CLCD = 1 共同支持耕地。CACD = 0 仅用作排除耕地的一项条件。 |
+| 武汉大学 GISA-new | 30 m，EPSG:4326，首次检测到不透水面的年份。[论文](https://doi.org/10.1016/j.isprsjprs.2024.12.023) · [编码表](https://zenodo.org/records/14848113/files/README.txt?download=1) | 当年首次检出的位置剔除。1992 年排除编码 10，2021 年排除编码 39。不透水候选要求更早已检出、CLCD = 8、CACD = 0。耕地候选要求截至当年未检出。 |
+| 同济大学 PDLC | 2021 年约 2 m，EPSG:4326。按行政索引提取 200、1501、1514 三个单元。[数据及类别表](https://zenodo.org/records/17231974) | 拼接后按 30 m 格内面积聚合。已知类别覆盖率至少 99%，道路和建成区之和或耕地占比至少 80%，才支持对应类别。 |
+
+三个新增产品的数据记录均标注 CC BY 4.0。全国图及全球分幅使用远程字节范围读取，保存新都原生窗口。同济 PDLC 按 ZIP 目录提取覆盖区并核对成员 CRC。来源文件在 `data/raw/reference_maps/raster/university/`，本机窗口和切片的 SHA-256、冻结划分哈希见候选目录的 `audit.json`。跨产品共享 Landsat 或已有分类图信息，地图一致性只用于取样。另可参考成都理工大学包含新都区的[近郊土地覆盖样本自动生成研究](https://hebeu.alljournals.cn/natural/article/html/20260506)，本次未取得该文的逐点人工标注。
+
+候选图层只在冻结训练区抽样，剔除 QA 无效点和已有训练点、训练难例的 3×3 邻域。四邻接斑块内部每块最多抽 3 点。1992 年筛得 41 个不透水候选和 124 个耕地候选，覆盖 42 个空间块。2021 年分别为 375 个和 2,328 个，覆盖 117 个空间块。
+
+用 QGIS 打开候选目录的 `training_review.qgz`。切换到对应年份的样本图层和影像，`suggested` 为地图建议，1 表示不透水，2 表示耕地负例。确认实际地表后填 `review_code`（1 不透水、2 非不透水、0 不确定），并在 `evidence` 记录同期影像或其他判读依据。此库仅用于补充训练候选。主盲判仍在原 `blind_review.qgz` 中进行。
+
+在项目根目录激活环境，按以下命令复算到新目录。论文数据候选和分类对照可分别生成。
+
+```powershell
+. .\activate-rs-city.ps1
+python -B -m rs_urban.impervious run --batch data/processed/impervious/xindu-20261126-v1 --output outputs/impervious/extra-trees-repeat
+python -B tools/web/publish_impervious.py outputs/impervious/extra-trees-repeat
+python -B tools/samples/candidates/university_labels.py --batch data/processed/impervious/xindu-20261126-v1 --out data/processed/impervious/university-repeat
+```
+
 ## 2026-12-10 分类对照与核查成果
 
 在前端的「不透水面分类」页可以切换年份，查看两期三模型一致性图、训练区空间折外诊断、全区图上变化和街镇复核清单。结果目录为 `outputs/impervious/xindu-20261210-v2/`。本次沿用 11 月 26 日冻结的样本、44 个留出块及 240 个主盲判点。两期各有 0 个已确认的独立主盲判点。

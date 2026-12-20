@@ -3,7 +3,7 @@ import OverviewView from './views/OverviewView.vue'
 import AnalysisView from './views/AnalysisView.vue'
 import ResultsView from './views/ResultsView.vue'
 
-export default createRouter({
+const router = createRouter({
   history: createWebHistory(),
   scrollBehavior(to, from, saved) {
     return saved ?? (to.name !== from.name ? { top: 0 } : undefined)
@@ -12,7 +12,7 @@ export default createRouter({
     { path: '/impervious', name: 'impervious', component: () => import('./views/ImperviousView.vue'), meta: { title: '不透水面分类', section: '模型评价' } },
     { path: '/workbench', name: 'workbench', component: () => import('./views/WorkbenchView.vue'), meta: { title: '分析工作台', section: '工作台' } },
     { path: '/', name: 'overview', component: OverviewView, meta: { title: '项目总览', section: '工作台' } },
-    { path: '/comparison', name: 'comparison', component: () => import('./views/ComparisonView.vue'), meta: { title: '方法对比', section: '工作台' } },
+    { path: '/comparison', name: 'comparison', component: () => import('./views/ComparisonView.vue'), meta: { title: '算法对比', section: '模型评价', resource: 'accuracy' } },
     { path: '/map', name: 'map', component: () => import('./views/MapView.vue'), meta: { title: '时空地图', section: '空间分析' } },
     { path: '/expansion', name: 'expansion', component: AnalysisView, meta: { title: '街镇扩张', section: '空间分析', resource: 'expansion' } },
     { path: '/accuracy', name: 'accuracy', component: AnalysisView, meta: { title: '分类精度', section: '模型评价', resource: 'accuracy' } },
@@ -25,3 +25,17 @@ export default createRouter({
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
+
+// 导航和刷新都携带两期分析的算法选择，显式指定的模型链接优先。
+router.beforeEach((to, from) => {
+  const query = { ...to.query }
+  for (const key of ['model', 'compare']) {
+    if (from.query[key] && !query[key]) query[key] = from.query[key]
+  }
+  if (query.model && query.model === query.compare) query.compare = from.query.model
+  if (query.model !== to.query.model || query.compare !== to.query.compare) {
+    return { path: to.path, hash: to.hash, query }
+  }
+})
+
+export default router

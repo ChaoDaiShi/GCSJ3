@@ -23,7 +23,7 @@ function normalizeBase(value: string) {
 }
 
 export async function getManifest(signal?: AbortSignal): Promise<Manifest> {
-  return getJson<Manifest>('manifest.json', { signal, cache: 'no-store' })
+  return getJson<Manifest>('manifest.json', { signal })
 }
 
 export async function getResource<T>(path: string, signal?: AbortSignal): Promise<T> {
@@ -53,6 +53,8 @@ export function resourceUrl(path: string) {
 async function getJson<T>(path: string, options: RequestInit): Promise<T> {
   const url = new URL(path.replace(/^\/+/, ''), getApiBase())
   const response = await fetch(url, {
+    // 同一批次可重新导出，清单和精度等明细都要跳过浏览器已有的旧响应。
+    cache: 'no-store',
     ...options,
     headers: { Accept: 'application/json', ...options.headers },
   })

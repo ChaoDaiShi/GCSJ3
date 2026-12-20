@@ -189,27 +189,28 @@ const driverLabels: Record<string, string> = {
 }
 export const factorLabel = (factor: string) => driverLabels[factor] ?? factor
 
-export function driverBars(rows: { name: string; q: number; p_value: number | null }[]) {
+export function driverBars(rows: { name: string; q: number; p_value: number | null }[], maximum = 1) {
   return {
-    color: colors, grid: { left: 91, right: 26, top: 10, bottom: 36 },
+    color: colors, grid: { left: 94, right: 45, top: 10, bottom: 42 },
     tooltip: { ...tooltip, formatter: ({ data }: { data: { name: string; value: number; p: number | null } }) =>
       `${data.name}\nq = ${fmt(data.value, 3)}\n置换 p ${data.p === null ? '未计算' : `= ${fmt(data.p, 3)}`}` },
-    xAxis: { ...valueAxis, max: 1, name: 'q', nameLocation: 'middle', nameGap: 23 },
+    xAxis: { ...valueAxis, max: maximum, name: 'q', nameLocation: 'middle', nameGap: 23 },
     yAxis: { type: 'category', inverse: true, data: rows.map((row) => factorLabel(row.name)), axisLabel: { fontSize: 11 }, axisTick: { show: false } },
     series: [{ id: 'factor-ranks', type: 'bar', barMaxWidth: 19, itemStyle: { borderRadius: 2 },
-      label: { show: true, position: 'right', formatter: ({ value }: { value: number }) => fmt(value, 2) },
+      label: { show: true, position: 'right', formatter: ({ value }: { value: number }) => fmt(value, 3) },
       data: rows.map((row, index) => ({ name: factorLabel(row.name), value: row.q, p: row.p_value, itemStyle: { color: colors[index % colors.length] } })) }],
   }
 }
 
-export function driverScatter(result: DriverQuery) {
+export function driverScatter(result: DriverQuery, addedShare = false) {
   const name = factorLabel(result.scatter_factor)
+  const response = addedShare ? '新增建设占比' : '年均扩张强度'
   return {
     color: colors, grid: { left: 60, right: 20, top: 33, bottom: 64 },
     tooltip: { ...tooltip, formatter: ({ data }: { data: DriverQuery['scatter'][number] }) =>
-      `网格 ${data[2]}\n${name} ${fmt(data[0], 3)}\n年均扩张强度 ${fmt(data[1], 3)} %` },
+      `网格 ${data[2]}\n${name} ${fmt(data[0], 3)}\n${response} ${fmt(data[1], 3)} %` },
     xAxis: { ...valueAxis, name, nameLocation: 'middle', nameGap: 26, scale: true },
-    yAxis: { ...valueAxis, name: '%/年', nameGap: 10 },
+    yAxis: { ...valueAxis, name: addedShare ? '%' : '%/年', nameGap: 10 },
     dataZoom: [{ type: 'inside', xAxisIndex: 0, zoomOnMouseWheel: 'ctrl', moveOnMouseWheel: false }, { type: 'slider', xAxisIndex: 0, height: 10, bottom: 3 }],
     series: [{ id: 'grid-points', type: 'scatter', symbolSize: 6, itemStyle: { opacity: 0.54 }, data: result.scatter }],
   }

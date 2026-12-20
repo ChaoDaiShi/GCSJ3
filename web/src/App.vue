@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
 import {
   Activity, BarChart3, BookOpen, Cloud, ExternalLink, FileStack, GitCompareArrows, Layers3,
-  Mountain, ShieldCheck, Sparkles, Waypoints,
+  Mountain, LayoutDashboard, Sparkles, Waypoints,
   Map as MapIcon, Menu, RefreshCw, Settings2, X,
 } from '@lucide/vue'
 import { animateIn, animateOut, cancelMotion } from './motion'
@@ -20,19 +20,24 @@ const pageTitle = computed(() => String(route.meta.title || '项目总览'))
 const isPublished = computed(() => release.manifest?.release_state === 'published')
 
 const navigation = [
-  { label: '项目总览', to: '/', icon: Activity },
-  { label: '分析工作台', to: '/workbench', icon: Activity },
-  { label: '方法对比', to: '/comparison', icon: GitCompareArrows },
-  { label: '时空地图', to: '/map', icon: MapIcon },
-  { label: '街镇扩张', to: '/expansion', icon: BarChart3 },
-  { label: '分类精度', to: '/accuracy', icon: ShieldCheck },
-  { label: '不透水面分类', to: '/impervious', icon: Layers3 },
-  { label: '地类转移', to: '/transitions', icon: Waypoints },
-  { label: '驱动因素', to: '/drivers', icon: Sparkles },
-  { label: '地形与洪涝', to: '/terrain', icon: Mountain },
-  { label: '耕地与景观', to: '/landscape', icon: Layers3 },
-  { label: '政策叠加', to: '/policies', icon: BookOpen },
-  { label: '成果中心', to: '/results', icon: FileStack },
+  { name: '项目', links: [
+    { label: '项目总览', to: '/', icon: LayoutDashboard },
+    { label: '分析工作台', to: '/workbench', icon: Activity },
+    { label: '时空地图', to: '/map', icon: MapIcon },
+  ] },
+  { name: '分类与变化', links: [
+    { label: '分类算法对比', to: '/comparison', icon: GitCompareArrows },
+    { label: '不透水面分类', to: '/impervious', icon: Layers3 },
+    { label: '街镇扩张', to: '/expansion', icon: BarChart3 },
+    { label: '地类转移', to: '/transitions', icon: Waypoints },
+  ] },
+  { name: '专题与成果', links: [
+    { label: '驱动因素', to: '/drivers', icon: Sparkles },
+    { label: '地形与洪涝', to: '/terrain', icon: Mountain },
+    { label: '耕地与景观', to: '/landscape', icon: Layers3 },
+    { label: '政策叠加', to: '/policies', icon: BookOpen },
+    { label: '成果中心', to: '/results', icon: FileStack },
+  ] },
 ]
 
 async function openSettings() {
@@ -63,26 +68,24 @@ onMounted(() => release.refresh())
     <aside class="sidebar" :class="{ 'sidebar-open': sidebarOpen }">
       <RouterLink to="/" class="brand" @click="sidebarOpen = false">
         <span class="brand-mark"><span></span><span></span><span></span><span></span></span>
-        <span class="brand-copy"><strong>新都遥感</strong></span>
+        <span class="brand-copy"><strong>新都遥感</strong><small>城市扩张分析 · 1992—2021</small></span>
       </RouterLink>
 
-      <div class="project-switcher">
-        <div class="project-thumb"><Layers3 :size="18" /></div>
-        <div class="project-meta"><strong>城市扩张分析</strong><span>成都市 · 新都区</span></div>
-      </div>
-
       <nav class="side-nav" aria-label="主导航">
+        <div v-for="group in navigation" :key="group.name" class="nav-group">
+          <div class="nav-heading">{{ group.name }}</div>
           <RouterLink
-            v-for="item in navigation"
+            v-for="item in group.links"
             :key="item.to"
             :to="item.to"
             class="nav-link"
-            :class="{ 'nav-link-active': route.path === item.to }"
+            :class="{ 'nav-link-active': route.path === item.to || (route.name === 'accuracy' && item.to === '/comparison') }"
             @click="sidebarOpen = false"
           >
             <component :is="item.icon" :size="17" :stroke-width="1.8" />
             <span>{{ item.label }}</span>
           </RouterLink>
+        </div>
       </nav>
 
       <div class="sidebar-bottom">

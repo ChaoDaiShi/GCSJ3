@@ -16,8 +16,11 @@ import rasterio
 from rasterio.transform import array_bounds
 from rasterio.warp import Resampling, calculate_default_transform, reproject, transform_bounds
 
-from web_analysis import compute_topics
+from web_analysis import compute_topics, grid_weights
+from rs_urban.web_analysis import association_stats, METRICS, ASSOCIATION_FACTORS
 from publish_impervious import export_experiment
+from classifier_comparison import export_accuracy
+from rs_urban.optimized_classification.evaluation import compute_kappa
 
 ROOT = Path(__file__).resolve().parents[2]
 YEARS = (1992, 2021)
@@ -63,10 +66,15 @@ def export_layers(public_api, batch_dir, candidate, boundary, classes, change_cl
             'resolution_m': None, 'legend_id': None, 'bounds_lonlat': frame.total_bounds.tolist(),
             'image_bounds_3857': None, 'ref': ready(relative),
         })
-    rasters = [(f'lulc_{year}_30m', f'{year} 年优化版分类', year,
+    rasters = [(f'lulc_{year}_30m', f'{year} 年分类', year,
                 candidate / f'lulc_{year}_final_30m.tif', 'class', classes) for year in YEARS]
     rasters.append(('urban_change_30m', '1992—2021 年建设用地变化', None,
                     candidate / 'change_1992_2021_30m.tif', 'change', change_classes))
+    return {**legend_config, 'layers': layers + project_layers(public_api, batch_dir, rasters)}
+
+
+def project_layers(public_api, batch_dir, rasters):
+    layers = []
     for layer_id, title, year, path, legend_id, palette in rasters:
         # 仅将显示用图像变换到 Web Mercator，最近邻重采样保留整数类别。统计依据原始投影栅格。
         with rasterio.open(path) as ds:
@@ -85,7 +93,7 @@ def export_layers(public_api, batch_dir, candidate, boundary, classes, change_cl
             'resolution_m': 30, 'legend_id': legend_id, 'image_bounds_3857': bounds,
             'bounds_lonlat': transform_bounds('EPSG:3857', 'EPSG:4326', *bounds), 'ref': ready(relative),
         })
-    return {**legend_config, 'layers': layers}
+    return layers
 
 
 def ready(relative):
@@ -99,7 +107,9 @@ def export_artifacts(public_api, batch_dir, files):
         relative = f'{batch_dir}/files/{filename}'
         destination = public_api / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, destination)
+        # 分模型的 GeoTIFF 和转移表由 export_accuracy 直接生成在成果目录中。
+        if source != destination:
+            shutil.copyfile(source, destination)
         result.append({
             'artifact_id': destination.stem, 'title': title, 'kind': kind, 'filename': filename,
             'path': relative, 'media_type': mimetypes.guess_type(filename)[0] or 'application/octet-stream',
@@ -108,7 +118,56 @@ def export_artifacts(public_api, batch_dir, files):
     return {'files': result}
 
 
-def export(public_api, impervious_run=None):
+def expansion_by_model(rows, totals):
+    """年均强度以辖区总面积为分母。两期建设面积仅统计共同有效区。"""
+    years = YEARS[1] - YEARS[0]
+    records = []
+    for row in rows:
+        uid = row['unit_id']
+        total = totals[uid]
+        matrix = np.asarray(row['matrix_km2'])
+        annual = row['net_km2'] / years
+        records.append({
+            'unit_id': uid, 'name': row['name'],
+            'unit_type': 'district' if uid == '510114' else ('town' if row['name'].endswith('镇') else 'street'),
+            'total_area_km2': total, 'comparable_area_km2': row['comparable_area_km2'],
+            'valid_ratio': row['comparable_area_km2'] / total,
+            'built_1992_km2': float(matrix[0, :].sum()), 'built_2021_km2': float(matrix[:, 0].sum()),
+            'persistent_km2': float(matrix[0, 0]), 'added_km2': row['added_km2'],
+            'lost_km2': row['lost_km2'], 'net_km2': row['net_km2'],
+            'annual_net_km2': annual, 'annual_intensity_pct': annual / total * 100,
+        })
+    return {'elapsed_years': years, 'district': records[0], 'townships': records[1:]}
+
+
+def export_model_files(public_api, batch_dir, model, first, last, profile, palette, change_palette, expansion, topics):
+    """输出同一模型的两期地类、建设变化、地图预览、街镇表和专题数据。"""
+    folder = f'{batch_dir}/models/{model}'
+    (public_api / folder / 'files').mkdir(parents=True, exist_ok=True)
+    valid = np.isin(first, (1, 2, 3, 4)) & np.isin(last, (1, 2, 3, 4))
+    change = np.select([~valid, (first == 1) & (last == 1), last == 1, first == 1],
+                       [0, 1, 2, 3], default=4).astype('uint8')
+    downloads = {str(year): f'{batch_dir}/files/{model}-{year}-30m.tif' for year in YEARS}
+    downloads.update(change=f'{folder}/{model}-change-30m.tif', expansion=f'{folder}/{model}-expansion.csv',
+                     topics=f'{folder}/{model}-topics.json', transitions=f'{batch_dir}/files/{model}-transitions-30m.csv')
+    with rasterio.open(public_api / downloads['change'], 'w',
+                       **dict(profile, dtype='uint8', count=1, nodata=0, compress='deflate')) as dst:
+        dst.write(change, 1)
+    with (public_api / downloads['expansion']).open('w', newline='', encoding='utf-8-sig') as file:
+        writer = csv.DictWriter(file, fieldnames=list(expansion['district']))
+        writer.writeheader()
+        writer.writerows([expansion['district'], *expansion['townships']])
+    (public_api / downloads['topics']).write_text(json.dumps(
+        {'model_id': model, 'resolution_m': 30, 'expansion': expansion, **topics},
+        ensure_ascii=False, allow_nan=False), encoding='utf-8')
+    layers = [(f'lulc_{year}_30m', f'{year} 年分类', year, public_api / downloads[str(year)], 'class', palette)
+              for year in YEARS]
+    layers.append(('urban_change_30m', '1992—2021 年建设用地变化', None,
+                   public_api / downloads['change'], 'change', change_palette))
+    return project_layers(public_api, folder, layers), downloads
+
+
+def export(public_api, impervious_run=None, standalone_run=None):
     reports = ROOT / 'reports/optimized_classification' / RUN_ID
     outputs = ROOT / 'outputs/optimized_classification' / RUN_ID
     config = tomllib.loads((ROOT / 'configs/project.toml').read_text(encoding='utf-8'))
@@ -124,25 +183,13 @@ def export(public_api, impervious_run=None):
     evaluation = [read_json(reports / f'{year}/{resolution}m/evaluation/evaluation.json')
                   for year, resolution in GRIDS]
     paired = read_json(reports / 'paired-classification-checks.json')
-    accuracy = {**evaluation[0], 'evaluations': [item for grid in evaluation for item in grid['evaluations']]}
-    for check, grid in zip(paired, evaluation, strict=True):
-        final = next(item for item in grid['evaluations'] if item['model_id'] == 'obia_stacking')
-        raw = check['model_metrics']['stacking_before_crf']
-        if (check['year'], check['resolution'], check['holdout_sha256']) != (
-            final['year'], final['resolution_m'], final['holdout_id']
-        ):
-            raise ValueError('CRF 前后的留出评价记录不匹配')
-        accuracy['evaluations'].append({
-            **final, 'model_id': 'stacking_before_crf', 'oa': raw['oa'],
-            'kappa': None, 'confusion_matrix': None, 'meets_minimum': None, 'meets_target': None,
-            'class_metrics': [{'class_id': code, 'f1': value}
-                              for code, value in zip(accuracy['class_order'], raw['f1'], strict=True)],
-        })
+    accuracy, predictions, units = export_accuracy(public_api, batch_dir, outputs, reports, evaluation, paired, palette, standalone_run)
 
     def write(relative, data):
         path = public_api / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+        indent = None if path.name == 'model_analysis.json' else 2
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=indent, allow_nan=False), encoding='utf-8')
 
     reference_grid = read_json(ROOT / 'data/processed/grids/grid_30m.json')
     for method, name, files in zip(
@@ -168,16 +215,25 @@ def export(public_api, impervious_run=None):
         for year, grid in zip(YEARS, evaluation[:len(YEARS)], strict=True):
             if method == 'baseline':
                 old = read_json(ROOT / f'reports/accuracy/evaluation_{year}.json')
+                training = read_json(ROOT / f'reports/accuracy/training_{year}.json')
                 scores.append({
                     'year': year, 'oa': old['oa_final'], 'built_up_f1': old['built_up_f1_final'],
-                    'kappa': None, 'confusion': old['matrix_final'],
+                    'feature_names': training['feature_names'],
+                    'kappa': compute_kappa(old['matrix_final']), 'confusion': old['matrix_final'],
+                    'n': old['total_samples'],
+                    'coverage': sum(map(sum, old['matrix_final'])) / old['total_samples'],
                     'holdout_sha256': digest(ROOT / f'data/processed/samples/{year}/holdout.csv'),
                 })
             else:
                 final = next(item for item in grid['evaluations'] if item['model_id'] == 'obia_stacking')
                 scores.append({
                     'year': year, 'holdout_sha256': final['holdout_id'], 'oa': final['oa'],
+                    'feature_names': next(row['feature_names'] for row in accuracy['evaluations']
+                                          if row['year'] == year and row['resolution_m'] == 30
+                                          and row['model_id'] == 'obia_stacking'),
                     'kappa': final['kappa'], 'built_up_f1': final['class_metrics'][0]['f1'],
+                    'n': final['sample_count'],
+                    'coverage': sum(map(sum, final['confusion_matrix'])) / final['sample_count'],
                     'confusion': final['confusion_matrix'],
                 })
         methods.append({
@@ -202,16 +258,46 @@ def export(public_api, impervious_run=None):
     candidate = outputs / 'change_analysis/rasters'
     boundary = ROOT / 'data/processed/boundaries/xindu_2021.gpkg'
     static = ROOT / 'data/processed/optimized_classification/static/terrain_hydro_30m.tif'
-    data.update(compute_topics(candidate, boundary, static, accuracy['class_order'],
-                              data['expansion']['district']['comparable_area_km2']))
+    changes = config['change_classes']
+    change_palette = np.array([[0, 0, 0, 0],
+                               *[[*bytes.fromhex(row['color'][1:]), 255] for row in changes]], dtype=np.uint8)
+    with rasterio.open(outputs / '1992/30m/segments.tif') as ds:
+        profile = ds.profile.copy()
+    with rasterio.open(outputs / '2021/30m/segments.tif') as ds:
+        if any(ds.profile[key] != profile[key] for key in ('crs', 'transform', 'width', 'height')):
+            raise ValueError('两期的 30 米对象分类网格不一致')
+    district = gpd.read_file(boundary, layer='study_area').to_crs(profile['crs']).geometry.union_all()
+    plan = (*grid_weights(district, profile['transform'], (profile['height'], profile['width']), profile['crs']),
+            profile['transform'], profile['crs'])
+    totals = {uid: float(weights.sum()) / 1e6 for uid, _, _, weights in units}
+    if predictions[1992].keys() != predictions[2021].keys():
+        raise ValueError('两期 30 米模型清单不一致')
+    model_results = {}
+    for model, rows in accuracy['change_by_model'].items():
+        print(f'计算 {model} 两期变化和空间专题', flush=True)
+        first, last = (predictions[year][model] for year in YEARS)
+        topics = compute_topics(first, last, boundary, static, accuracy['class_order'], rows, plan)
+        expansion = expansion_by_model(rows, totals)
+        associations = {metric: association_stats(model, metric, expansion['townships'], ASSOCIATION_FACTORS)
+                        for metric in METRICS}
+        topics['associations'] = associations
+        rasters, downloads = export_model_files(public_api, batch_dir, model, first, last, profile,
+                                                palette, change_palette, expansion, topics)
+        model_results[model] = {
+            'comparison_mask_sha256': hashlib.sha256(
+                (np.isin(first, accuracy['class_order']) & np.isin(last, accuracy['class_order'])).tobytes()).hexdigest(),
+            'expansion': expansion, 'associations': associations, 'layers': rasters, 'files': downloads,
+            **{key: topics[key] for key in ('drivers', 'terrain', 'flood', 'landscape')},
+        }
+        if model == 'obia_stacking':
+            data.update({key: topics[key] for key in ('transitions', 'terrain', 'flood', 'landscape', 'drivers', 'policies')})
+    data['model_analysis'] = {'classes': classes, 'models': model_results, 'boundary_sha256': digest(boundary),
+                              'grid_sha256': digest(ROOT / 'data/processed/grids/grid_30m.json')}
     for factor in data['drivers']['factors']:
         methods[1]['drivers'].append({
             'name': data['drivers']['factor_labels'][factor['factor']], 'q': factor['q'],
             'p_value': factor['p_permutation'],
         })
-    changes = config['change_classes']
-    change_palette = np.array([[0, 0, 0, 0],
-                               *[[*bytes.fromhex(row['color'][1:]), 255] for row in changes]], dtype=np.uint8)
     data['layers'] = export_layers(public_api, batch_dir, candidate, boundary, palette, change_palette, {
         'class_legend': [{'code': row['code'], 'label': row['name'], 'color': row['color']} for row in classes],
         'change_legend': [{'code': row['code'], 'label': row['name'], 'color': row['color']} for row in changes],
@@ -234,6 +320,14 @@ def export(public_api, impervious_run=None):
             ('flood', '河流缓冲带与 TWI 明细'), ('landscape', '耕地与景观明细'), ('drivers', '驱动因素明细'),
         ]],
     ]
+    for row in accuracy['evaluations']:
+        if row['model_id'] == 'object_extra_trees':
+            source = public_api / row['raster_path']
+            files.append((f"ExtraTrees 四分类 · {row['year']} 年 {row['resolution_m']} 米",
+                          source.name, source, 'raster'))
+    if 'object_extra_trees' in accuracy['transition_csv_by_model']:
+        source = public_api / accuracy['transition_csv_by_model']['object_extra_trees']
+        files.append(('ExtraTrees 地类转移 · 全区及九街镇（30 米）', source.name, source, 'table'))
     report = ROOT / 'reports/2026-11-25-xindu-classification-analysis.pdf'
     if report.is_file():
         files.insert(0, ('新都遥感分类与城市扩张分析报告', 'xindu-classification-analysis.pdf', report, 'report'))
@@ -258,5 +352,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, default=ROOT / 'web/public/api/v1')
     parser.add_argument('--impervious-run', type=Path, help='附带已完成的二分类实验目录')
+    parser.add_argument('--standalone-run', type=Path, help='同一训练批次的独立对象分类器成果目录')
     args = parser.parse_args()
-    export(args.out, args.impervious_run)
+    export(args.out, args.impervious_run, args.standalone_run)

@@ -55,12 +55,71 @@ export type AccuracyEvaluation = {
   sample_count: number
   group_count: number
   oa: number | null
+  group_equal_oa?: number
+  group_counts?: { correct: number; total: number }[]
+  macro_f1?: number | null
+  map_path?: string
+  raster_path?: string
+  feature_names?: string[]
+  meta_features?: string[]
+  crf_bands?: string[]
   kappa: number | null
-  class_metrics: { class_id: number; f1: number | null }[]
+  class_metrics: { class_id: number; f1: number | null; precision?: number | null; recall?: number | null; support?: number }[]
   confusion_matrix: number[][] | null
 }
 
-export type MethodId = 'baseline' | 'optimized'
+export type ClassificationPair = {
+  disagree: number
+  only_correct: Record<string, number>
+}
+
+export type ModelChange = {
+  unit_id: string
+  name: string
+  matrix_km2: number[][]
+  comparable_area_km2: number
+  coverage_pct: number
+  added_km2: number
+  lost_km2: number
+  net_km2: number
+}
+
+export type LandAccuracy = {
+  evaluations: AccuracyEvaluation[]
+  change_by_model?: Record<string, ModelChange[]>
+  transition_csv_by_model?: Record<string, string>
+  metrics_csv?: string
+  pairs?: Record<string, ClassificationPair[]>
+}
+
+export type MethodId = string
+
+export type ModelDriver = {
+  factors: NonNullable<DriverQuery['factors']>
+  interactions: NonNullable<DriverQuery['interactions']>
+  sample_count: number
+  grid_ids: string[]
+  grid_values: Record<string, number[]>
+  added_share_pct: number[]
+  factor_labels: Record<string, string>
+}
+
+export type ModelAnalysis = {
+  classes: MethodResult['classes']
+  grid_sha256: string
+  boundary_sha256: string
+  models: Record<string, {
+    comparison_mask_sha256: string
+    expansion: ExpansionData
+    drivers: ModelDriver
+    terrain: Record<string, unknown>
+    flood: Record<string, unknown>
+    landscape: Record<string, unknown>
+    layers: MapLayerEntry[]
+    associations: Record<ExpansionMetric, AssociationResult>
+    files: Record<string, string>
+  }>
+}
 
 export type MethodAccuracy = {
   year: number

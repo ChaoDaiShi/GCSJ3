@@ -4,10 +4,22 @@ import numpy as np
 from scipy.ndimage import uniform_filter
 from sklearn.ensemble import RandomForestClassifier
 
+from rs_urban.classify import SINGLE_MODELS, fit_single_model
+
 SPECTRAL = ("blue", "green", "red", "nir", "swir1", "swir2")
 BASE_FEATURES = (*SPECTRAL, "ndvi", "mndwi", "ndbi", "bsi")
 CONTEXT_FEATURES = (*BASE_FEATURES, *(f"{b}_mean3" for b in SPECTRAL), "nir_std3")
 AGREEMENT_MEMBERS = ("A_rf_spectral", "B2_rf_context", "C_xgboost_context")
+# 折外验证和整景预测使用同一组邻域模型。三模型共识单独固定，便于跨批次复核。
+CONTEXT_MODELS = {
+    "G_mlp_context": "mlp",
+    "H_knn_context": "knn",
+    "I_logistic_context": "logistic",
+    "B2_rf_context": "rf",
+    "C_xgboost_context": "xgboost",
+    "D_rf_patch_context": "rf",
+    "F_extra_trees_context": "extra_trees",
+}
 
 
 def agreement_map(maps):
@@ -58,11 +70,13 @@ def patch_weights(codes, patches):
 
 
 def fit_model(algorithm, matrix, codes, seed, patches=None):
-    """二元估计器以 1 为不透水正例；两种树算法使用相同类别权重。"""
+    """以不透水为正例。KNN 按特征距离投票，D 做斑块等权，其他模型按类别平衡。"""
     y = (codes == 1).astype("uint8")
     counts = np.bincount(y, minlength=2)
     if not counts.all():
         raise ValueError("模型训练需要同时具备两类标签")
+    if algorithm in SINGLE_MODELS:
+        return fit_single_model(algorithm, matrix, y, seed)
     if algorithm == "rf":
         model = RandomForestClassifier(n_estimators=240, min_samples_leaf=2,
                                        n_jobs=4, random_state=seed)

@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 from sklearn.model_selection import StratifiedGroupKFold
 
-from .models import AGREEMENT_MEMBERS, agreement_map, fit_model, scores
+from .models import AGREEMENT_MEMBERS, CONTEXT_MODELS, agreement_map, fit_model, scores
 
 
 def training_review_order(candidates, split, score_vectors, year):
@@ -36,23 +36,20 @@ def spatial_folds(labels, blocks, patches, seed):
 
 
 def weak_diagnostics(weak, basic, enriched, year, seed, certainty):
-    """四种方法使用同一批验证点；折外明细可追溯到每个空间块和斑块。"""
+    """各方法使用同一批验证点，折外明细可追溯到每个空间块和斑块。"""
     labels = weak.label_code.to_numpy()
     blocks = weak.block_id.to_numpy()
     patches = weak.patch_id.to_numpy()
     sample = (weak.row.to_numpy(), weak.col.to_numpy())
     base, context = basic[sample], enriched[sample]
-    methods = (
-        ("A_rf_spectral", "rf", base, False),
-        ("B2_rf_context", "rf", context, False),
-        ("C_xgboost_context", "xgboost", context, False),
-        ("D_rf_patch_context", "rf", context, True),
-    )
+    methods = [("A_rf_spectral", "rf", base)]
+    methods.extend((name, algorithm, context) for name, algorithm in CONTEXT_MODELS.items())
     predictions = []
     for fold, (train, test) in enumerate(spatial_folds(labels, blocks, patches, seed)):
         if len(np.unique(labels[train])) < 2:
-            raise ValueError(f"{year} 第 {fold} 折的训练区缺少一个类别，无法比较四种方法")
-        for name, algorithm, x, balanced in methods:
+            raise ValueError(f"{year} 第 {fold} 折的训练区缺少一个类别，无法训练")
+        for name, algorithm, x in methods:
+            balanced = name == "D_rf_patch_context"
             model = fit_model(algorithm, x[train], labels[train], seed,
                               patches[train] if balanced else None)
             prob = model.predict_proba(x[test])[:, 1].astype("float32")

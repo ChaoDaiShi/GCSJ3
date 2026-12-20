@@ -1,8 +1,24 @@
 # 新都遥感前端
 
-在「成果中心」或侧栏打开「不透水面分类」即可进入 `/impervious`。运行 `python -B tools/web/publish_impervious.py outputs/impervious/xindu-20261210-v2` 将该实验的地图和统计接入本机已有发布批次。页面可切换年份与拒判口径，冻结判读点留在 QGIS 工程中。详见[分类实验说明](../docs/18-impervious-label-first.md)。
+在侧栏打开「分类算法对比」，可切换到以下三组成果。
+
+- `/comparison` 展示四类土地覆盖。两期 30 米网格各有 11 种方案，2021 年 15 米网格有 9 种对象方案。默认对比极端随机树（ExtraTrees）与对象随机森林。两者使用同一网格的 22 维地块特征和同一批留出格子。点击「查看输入字段」可展开训练列。
+- `/impervious` 展示不透水面。切换判定口径时地图和空间四折评价同步更新。出图口径有 8 个单独预测的模型和 1 个一致性方案，强制二分类提供 8 个模型。上方按共同可判点比较，下表按各自可判点统计。详见[分类实验说明](../docs/18-impervious-label-first.md)。
+- `/comparison?scope=delivery` 支持任意两种方案对照。点「查看原交付双方案」可回到历史 19 维随机森林与集成模型的归档。两套历史成果使用不同测试集，精度分列展示。
 
 Vue 3 + TypeScript + Vite 的独立前端应用，默认读取本机导出的静态成果，数据格式遵循 API v1 契约。页面按路由拆分，发布清单集中存放在 Pinia store，HTTP 访问集中在 `src/services/api.ts`。
+
+## 跨页切换模型
+
+工作台 `/workbench` 使用 A、B 两个选择框。选定的算法贯穿精度、街镇扩张、驱动因素和分类图。首页、时空地图、专题和成果中心使用主模型 A。交换 A、B 即可查看 B 对应的单模型专题。地址中的 `model` 和 `compare` 保存这两个选择。2021 年 15 米仅用于单年对照，跨年分析始终使用 30 米成果。
+
+在成果中心选模型，可以下载两张原投影分类图、一张建设变化图、街镇扩张表、转移表以及包含驱动格网的专题 JSON。另列的历史资料保留原发布内容。政策事件共用同一套时间轴，正式功能区和基本农田边界仍缺，不能据此推算政策效应或基本农田占用面积。
+
+## 从分类图查看地类转移
+
+首页的模型选择同时控制地图、面积和街镇排名。点击 30 米分类图下方的转移链接，可进入该模型的两期分析。极端随机树的入口为 `/transitions?model=object_extra_trees`。选择街镇后，页面同时更新共同有效覆盖率、转移矩阵和各地类净转入。下载的 CSV 包含全区及九街镇，按 1992 年地类分行、2021 年地类分列，面积单位为平方千米。
+
+只统计两期均有有效预测的区域。边界格子按交叠面积计入，保留面积从转入和转出中扣除。15 米只有 2021 年结果。以上面积来自分类图，未用独立变化样本校正。
 
 ## 启动
 
@@ -22,12 +38,21 @@ npm.cmd run dev
 
 ```powershell
 . .\activate-rs-city.ps1
-python -B tools/web/export_web_results.py
+python -B tools/web/export_web_results.py --standalone-run outputs/standalone_classification/xindu-objects-v5 --impervious-run outputs/impervious/xindu-single-models-v4
 ```
 
-仅验证导出或另存成果时，可用 `--out` 指定其他目录。此命令以本机 `xindu-manual-20261123` 批次为源，生成 `web/public/api/v1/` 中的静态成果。文件随本地构建供页面读取并留在 Git 之外。地图切换 1992、2021 或变化图，也可单独开关研究区、九街镇和河网。成果中心提供图件、统计、TIFF 与报告的本地下载。
+仅验证导出或另存成果时，可用 `--out` 指定其他目录。此命令以本机 `xindu-manual-20261123` 批次为源，生成 `web/public/api/v1/` 中的静态成果。文件随本地构建供页面读取并留在 Git 之外。地图可切换 1992、2021 或变化图。成果中心提供图件、统计、TIFF 与报告的本地下载。
 
-15 m 评价单独展示。地类转移按行政边界精确裁切，暴露和景观专题按 30 m 像元中心统计。暴露分析以 200/500 m 河距和研究区 TWI 第 80 百分位筛查。驱动因素采用可比覆盖不低于 80% 的 500 m 格网，展示现有四个因子的空间关联。政策页提供来源时间轴，功能区叠加等待带年份和来源的空间边界。
+如需重新训练到独立目录，第一条命令在各自的冻结对象训练表上拟合 MLP、KNN、逻辑回归和 ExtraTrees。第二条仅用于重跑不透水面二分类。导出时将对应的实验路径改成新目录。
+
+```powershell
+python -B tools/web/classifier_comparison.py --objects outputs/optimized_classification/xindu-manual-20261123 --out outputs/standalone_classification/repeat
+python -B -m rs_urban.impervious run --batch data/processed/impervious/xindu-20261126-v1 --output outputs/impervious/repeat
+```
+
+导出命令会对每种模型分别重算。转移和扩张使用边界交面积，年均强度为净增面积除以辖区总面积和 29 年。地形、暴露和景观按 30 米像元中心统计，跨界斑块按街镇拆分。河距取 200 米、500 米，高湿度取共同有效范围内 TWI 第 80 百分位。建设用地重心按裁切后实际建设面积加权。
+
+格网探测的因变量为新增建设面积占共同有效面积的比例，500 米格网要求可比覆盖率和各因子有效率均达到 80%。使用 5 级分位数分层、199 次置换，并对照 4 级与 6 级。街镇关联对四种扩张指标分别计算与辖区面积、期初建设面积、有效覆盖率的 Pearson 和 Spearman 相关。两种层级都只能说明关联。
 
 2026-11-25 复核新增 18/22 维分类消融、地块等权 OA、CRF 前后区级面积对照，以及驱动分层敏感性和分层均值。需要重新训练消融对照并更新本机批次时，先运行 `python -B tools/web/audit_web_batch.py`，再运行成果导出脚本。成果中心从 `reports/2026-11-25-xindu-classification-analysis.pdf` 获取方法报告。
 
@@ -36,7 +61,7 @@ python -B tools/web/export_web_results.py
 - `src/views/`：项目总览、地图、分析和成果页面。
 - `src/components/`：可复用界面组件。
 - `src/services/`：请求封装；路径使用 manifest 提供的 API 相对路径。
-- `src/stores/`：跨页面共享状态，目前包含发布批次与连接状态。
+- `src/stores/land.ts` 管理四分类模型选择和 `model_analysis.json` 专题数据。切换模型不依赖在线数据库。
 - `src/types/`：接口字段类型。
 - `src/router.ts`：页面路由与导航元数据。
 
@@ -51,7 +76,7 @@ python -B tools/web/export_web_results.py
 
 ## 两种分析方式对比
 
-访问 `/comparison` 并排查看同一批次的两套分类方案、精度、街镇扩张、分类图和驱动因素。在仓库根目录使用遥感计算环境，准备两期特征、训练与留出样本和统一边界后执行以下命令。若这些成果已是当前版本，可以直接发布。
+访问 `/comparison?scope=delivery` 并排查看同一批次的两套分类方案、精度、街镇扩张、分类图和驱动因素。在仓库根目录使用遥感计算环境，准备两期特征、训练与留出样本和统一边界后执行以下命令。若这些成果已是当前版本，可以直接发布。
 
 ```powershell
 python -B src/06_bcd.py --step classify --methods rf svm

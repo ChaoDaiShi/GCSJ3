@@ -2,12 +2,16 @@
 import { computed, ref, watch } from 'vue'
 import { Layers3, RotateCcw } from '@lucide/vue'
 import MapCanvas from '../components/MapCanvas.vue'
+import LandSelector from '../components/LandSelector.vue'
+import { useLandStore } from '../stores/land'
+import { landModelNames } from '../services/modelInputs'
 import { useReleaseStore } from '../stores/release'
 import { getResourceEnvelope, resourceUrl } from '../services/api'
 import type { MapLayerIndex, MapOverlay } from '../types/api'
 
 const release = useReleaseStore()
-const year = ref(2021)
+const land = useLandStore()
+const year = ref(land.year)
 const study = ref(true)
 const townships = ref(true)
 const rivers = ref(false)
@@ -47,14 +51,14 @@ watch(() => [release.manifest?.resources.layers?.path, release.manifest?.run_id,
   }, { immediate: true })
 
 const boundary = computed(() => index.value?.layers.find(layer => layer.layer_id === 'study_area'))
-const current = computed(() => index.value?.layers.find(layer =>
+const current = computed(() => land.current?.layers.find(layer =>
   layer.layer_id === (year.value ? `lulc_${year.value}_30m` : 'urban_change_30m')))
 const legend = computed(() => year.value ? index.value?.class_legend : index.value?.change_legend)
 const overlays = computed<MapOverlay[]>(() => {
   const active: MapOverlay[] = []
   const raster = current.value
   if (rasterVisible.value && raster?.ref.path) active.push({
-    id: raster.layer_id, bounds: raster.bounds_lonlat, image: resourceUrl(raster.ref.path),
+    id: land.model + '-' + raster.layer_id, bounds: raster.bounds_lonlat, image: resourceUrl(raster.ref.path),
   })
   const shown = { study_area: study.value, townships: townships.value, waterways: rivers.value } as Record<string, boolean>
   for (const layer of index.value?.layers || []) {
@@ -77,6 +81,7 @@ function reset() {
     <div class="map-toolbar">
       <div><div class="eyebrow"><span class="eyebrow-line"></span>空间分析 / 地图浏览</div><h1>时空地图</h1></div>
       <div class="map-toolbar-actions">
+        <LandSelector />
         <div class="segmented" aria-label="观测时期">
           <button v-for="item in [1992, 2021, 0]" :key="item" :class="{ selected: year === item }" :aria-pressed="year === item" @click="year = item">{{ item || '变化' }}</button>
         </div>
@@ -87,7 +92,7 @@ function reset() {
       <section class="map-main"><MapCanvas :overlays="overlays" :study-bounds="boundary?.bounds_lonlat" />
         <div class="map-data-notice">
           <span class="notice-icon"><Layers3 :size="16" /></span>
-          <div><strong>{{ error || current?.title || (loading ? '正在读取成果图层' : '暂无成果图层') }}</strong><small>{{ index ? '显示优化版 30 m 成果' : '区位底图' }}</small></div>
+          <div><strong>{{ error || current?.title || (loading || land.loading ? '正在读取成果图层' : '暂无成果图层') }}</strong><small>{{ current ? landModelNames[land.model] + ' · 30 米' : '区位底图' }}</small></div>
         </div>
       </section>
       <aside class="layer-drawer">

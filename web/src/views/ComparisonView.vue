@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import { useRoute } from 'vue-router'
+import AnalysisView from './AnalysisView.vue'
+import ComparisonNav from '../components/ComparisonNav.vue'
+import ModelInputs from '../components/ModelInputs.vue'
+import LandSelector from '../components/LandSelector.vue'
+import { useLandStore } from '../stores/land'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowRight, ChartNoAxesCombined, Check, Download, GitCompareArrows, RefreshCw } from '@lucide/vue'
 import { getResourceEnvelope } from '../services/api'
@@ -7,6 +13,10 @@ import { useReleaseStore } from '../stores/release'
 import type { MethodComparisonData, MethodId, MethodResult } from '../types/api'
 
 const release = useReleaseStore()
+const land = useLandStore()
+const archived = ref(false)
+const route = useRoute()
+const showLand = computed(() => route.query.scope !== 'delivery' && release.manifest?.resources.accuracy?.status === 'ready')
 const tabs = [
   { id: 'workflow', label: '分析方式' },
   { id: 'accuracy', label: '分类精度' },
@@ -24,8 +34,8 @@ const loading = ref(false)
 const error = ref<string | null>(null)
 const mapErrors = ref<string[]>([])
 const resource = computed(() => release.manifest?.resources.method_comparison)
-const baseline = computed(() => data.value?.methods.find((method) => method.id === 'baseline'))
-const optimized = computed(() => data.value?.methods.find((method) => method.id === 'optimized'))
+const baseline = computed(() => archived.value ? data.value?.methods.find(method => method.id === 'baseline') : land.methods[0])
+const optimized = computed(() => archived.value ? data.value?.methods.find(method => method.id === 'optimized') : land.methods[1])
 const issues = computed(() => baseline.value && optimized.value ? comparisonIssues(baseline.value, optimized.value) : [])
 const comparable = computed(() => !!baseline.value && !!optimized.value && issues.value.length === 0)
 const canCompareAccuracy = computed(() => baseline.value && optimized.value
@@ -46,8 +56,8 @@ const steps = [
 ]
 let controller: AbortController | undefined
 
-watch(() => [release.apiBase, release.manifest?.run_id, release.manifest?.release_state, resource.value], () => load(), { immediate: true })
-watch(year, () => { mapErrors.value = [] })
+watch(() => [showLand.value, release.apiBase, release.manifest?.run_id, release.manifest?.release_state, resource.value], () => load(), { immediate: true })
+watch([year, archived, () => land.ids], () => { mapErrors.value = [] })
 watch(years, (available) => {
   if (!available.includes(year.value)) year.value = available[1]
 }, { immediate: true })
@@ -60,7 +70,7 @@ async function load() {
   loading.value = false
   mapErrors.value = []
   const manifest = release.manifest
-  if (manifest?.release_state !== 'published' || resource.value?.status !== 'ready' || !resource.value.path) return
+  if (showLand.value || manifest?.release_state !== 'published' || resource.value?.status !== 'ready' || !resource.value.path) return
   const request = new AbortController()
   controller = request
   loading.value = true
@@ -155,21 +165,32 @@ function exportCsv() {
 </script>
 
 <template>
-  <div class="page-wrap comparison-page">
+  <AnalysisView v-if="showLand" />
+  <div v-else class="page-wrap comparison-page classifier-page">
+    <ComparisonNav active="delivery" />
     <header class="analysis-header">
-      <div><div class="eyebrow"><span class="eyebrow-line"></span>研究分析 / 双方案对照</div><h1>两种分析方式对比</h1><p class="page-subtitle">{{ publishedComparison ? `${methodLabel('baseline')}与${methodLabel('optimized')}的留出集评价及扩张结果` : '查看分类方法、留出集评价及街镇扩张结果' }}</p></div>
+      <div><div class="eyebrow"><span class="eyebrow-line"></span>研究分析 / 双方案对照</div><h1>交付方案对比</h1><p class="page-subtitle">{{ publishedComparison ? `${methodLabel('baseline')}与${methodLabel('optimized')}的留出集评价及扩张结果` : '查看分类方法、留出集评价及街镇扩张结果' }}</p></div>
       <button class="outline-button" :disabled="loading || release.loading" @click="release.refresh()"><RefreshCw :size="14" :class="{ spinning: loading || release.loading }" />刷新成果</button>
     </header>
 
     <div v-if="release.manifest?.data_origin === 'mock'" class="comparison-notice">当前为联调示例数据，不代表真实研究结论。</div>
     <div class="comparison-context"><span>{{ years.join(' — ') }}</span><span>{{ release.manifest?.boundary_year || 2021 }} 统一边界</span><span>30 m 定量网格</span><span>{{ readyCount }}/2 套成果就绪</span></div>
 
-    <div class="method-pair">
+    <div class="workbench-links">
+      <button class="outline-button" :aria-pressed="archived" @click="archived = !archived">
+        {{ archived ? '返回多模型对比' : '查看原交付双方案' }}
+      </button>
+      <span v-if="archived">历史交付的 19 维随机森林与集成方案使用不同测试集，仅分列展示。</span>
+      <span v-else>从 {{ land.options.length }} 种算法中任选两种，对照精度、街镇扩张、分类图和驱动因素。</span>
+    </div>
+    <LandSelector v-if="!archived" pair />
+    <div v-if="readyCount === 2" class="method-pair">
       <article v-for="profile in profiles" :key="profile.id" class="method-profile" :class="profile.id">
         <div class="method-profile-top"><span class="method-marker">{{ profile.id === 'baseline' ? 'A' : 'B' }}</span><strong>{{ publishedComparison ? '已选分类方案' : profile.label }}</strong></div>
         <h2>{{ result(profile.id)?.model_name || profile.model }}</h2>
-        <p v-if="!publishedComparison">{{ profile.detail }}</p>
-        <p v-else>{{ accuracy(result(profile.id))?.feature_names?.length ?? '—' }} 维输入特征 · {{ year }} 年</p>
+        <ModelInputs v-if="accuracy(result(profile.id))?.feature_names" :id="result(profile.id)!.id"
+                     :input="{ feature_names: accuracy(result(profile.id))?.feature_names }" />
+        <p v-else>{{ profile.detail }}</p>
         <div class="method-profile-foot"><span>{{ result(profile.id) ? `${result(profile.id)!.classes.length} 类地物` : '等待地类体系发布' }}</span><span :class="{ 'method-published': result(profile.id) }">{{ result(profile.id) ? '本批次已发布' : '等待真实成果' }}</span></div>
       </article>
     </div>
@@ -199,7 +220,7 @@ function exportCsv() {
       </template>
 
       <template v-else-if="activeTab === 'accuracy'">
-        <div class="comparison-section-heading"><h2>独立留出集评价</h2><div class="segmented" aria-label="评价年份"><button v-for="item in years" :key="item" :class="{ selected: year === item }" :aria-pressed="year === item" @click="year = item">{{ item }}</button></div></div>
+        <div class="comparison-section-heading"><h2>各方案留出集评价</h2><div class="segmented" aria-label="评价年份"><button v-for="item in years" :key="item" :class="{ selected: year === item }" :aria-pressed="year === item" @click="year = item">{{ item }}</button></div></div>
         <p class="comparison-caption">{{ canCompareAccuracy ? '当前年份使用同一留出集，差值为方案 B 减方案 A。' : '统一留出集和分析口径后显示精度差值。' }}</p>
         <div class="accuracy-comparison"><article v-for="item in accuracyMetrics" :key="item.key">
           <h3>{{ item.label }}</h3>
@@ -250,6 +271,6 @@ function exportCsv() {
         <p class="comparison-caption">q 值表示空间分异解释力，不表示因果效应。辅助数据需核对年份、来源及离散化方式；文档中的示例数值不作为研究结果。</p>
       </template>
     </section>
-    <footer class="page-footer"><span>两套分析独立归档 · 同一发布批次对照</span><span>{{ readyCount === 2 ? '保留原结果与增强结果' : emptyMessage }}</span></footer>
+    <footer class="page-footer"><span>{{ archived ? '原交付双方案' : '所选两种算法 · 两期 30 米成果' }}</span><span>{{ readyCount === 2 ? '图上统计未经独立变化样本校正' : emptyMessage }}</span></footer>
   </div>
 </template>

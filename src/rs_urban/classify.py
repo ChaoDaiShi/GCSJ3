@@ -29,9 +29,44 @@ import numpy as np
 import pandas as pd
 import rasterio
 from rasterio.windows import Window
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.ensemble import ExtraTreesClassifier, RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.neural_network import MLPClassifier
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.utils.class_weight import compute_sample_weight
 
 from rs_urban.contracts import ClassificationData, ProjectContext
+
+
+SINGLE_MODELS = ("mlp", "knn", "logistic", "extra_trees")
+
+
+def fit_single_model(algorithm: str, x, labels: np.ndarray, seed: int) -> Pipeline | ExtraTreesClassifier:
+    """仅用当前训练集拟合分类器。四分类保留原始地类编码，二分类由调用方转成 0、1。"""
+    if algorithm == "extra_trees":
+        # 每棵树使用全部训练样本。在随机抽取的特征上试随机阈值，按基尼不纯度择优。
+        # 树模型直接读取原始特征，按训练集类别频数平衡权重，不需要标准化。
+        model = ExtraTreesClassifier(n_estimators=240, min_samples_leaf=2, max_features="sqrt",
+                                     bootstrap=False, n_jobs=4, random_state=seed)
+        return model.fit(x, labels, sample_weight=compute_sample_weight("balanced", labels))
+    if algorithm == "mlp":
+        # 32 是隐藏神经元数，输入列数由当前任务的特征表决定。
+        classifier = MLPClassifier(hidden_layer_sizes=(32,), activation="tanh", solver="lbfgs",
+                                   alpha=1.0, max_iter=1500, random_state=seed)
+    elif algorithm == "knn":
+        # 在标准化特征空间寻找 7 个邻居，按距离加权。地理坐标不参与计算。
+        classifier = KNeighborsClassifier(n_neighbors=7, weights="distance", algorithm="brute")
+    elif algorithm == "logistic":
+        classifier = LogisticRegression(C=1.0, max_iter=1000)
+    else:
+        raise ValueError(f"未知单模型：{algorithm}")
+    pipeline = Pipeline([("scale", StandardScaler()), ("classifier", classifier)])
+    if algorithm == "knn":
+        return pipeline.fit(x, labels)
+    weights = compute_sample_weight("balanced", labels)
+    return pipeline.fit(x, labels, classifier__sample_weight=weights)
 
 
 def hex_to_rgba(hex_color: str) -> tuple[int, int, int, int]:

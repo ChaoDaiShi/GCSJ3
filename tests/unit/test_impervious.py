@@ -115,3 +115,39 @@ def test_training_queue_visits_different_blocks_and_skips_completed_points():
     queue = training_review_order(points, np.ones((1,4)), scores, 1992)
     assert queue.point_id.tolist() == ["a", "c", "b"]
     assert set(queue.columns) == {"visit_order", "year", "point_id", "block_id", "x_m", "y_m", "image_date"}
+
+
+def test_extra_trees_prediction_matches_feature_order_and_masks():
+    from rs_urban.impervious.models import CONTEXT_FEATURES, fit_model, predict
+
+    features = np.zeros((2, 4, len(CONTEXT_FEATURES)), dtype="float32")
+    features[1, :, -1] = 1
+    codes = np.array([2] * 4 + [1] * 4)
+    model = fit_model("extra_trees", features.reshape(8, -1), codes, 42)
+    study = np.ones((2, 4), dtype=bool)
+    study[0, 0] = False
+    valid = study.copy()
+    valid[1, 3] = False
+    hard, published, score = predict(model, features, valid, study, .65)
+    np.testing.assert_array_equal(hard, [[255, 2, 2, 2], [1, 1, 1, 0]])
+    np.testing.assert_array_equal(published, hard)
+    assert (score[~valid] == -9999).all()
+    assert score[1, 0] > score[0, 1]
+
+
+def test_independent_classifiers_fit_scaler_only_on_training_fold():
+    from rs_urban.impervious.models import fit_model
+    from sklearn.neighbors import KNeighborsClassifier
+    from sklearn.neural_network import MLPClassifier
+    from sklearn.linear_model import LogisticRegression
+
+    train = np.array([[0, i * 1000] for i in range(8)] + [[1, i * 1000] for i in range(8)], dtype=float)
+    labels = np.repeat([2, 1], 8)
+    for algorithm, estimator in (("mlp", MLPClassifier), ("knn", KNeighborsClassifier),
+                                 ("logistic", LogisticRegression)):
+        model = fit_model(algorithm, train, labels, 42)
+        assert isinstance(model[-1], estimator)
+        assert model[0].n_samples_seen_ == len(train)
+        scores = model.predict_proba(np.array([[0, 3000], [1, 3000], [0, -5000000]], dtype=float))
+        assert scores[0, 1] < .5 < scores[1, 1]
+        np.testing.assert_allclose(model[0].mean_, [.5, 3500])

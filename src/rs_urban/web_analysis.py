@@ -92,6 +92,11 @@ def township_associations(db, method, metric, units, factors):
     units = set(units)
     selected = [row for row in towns if row["unit_id"] in units]
     complete = [row for row in selected if all(row.get(key) is not None for key in (metric, *factors))]
+    return association_stats(method, metric, complete, factors, len(selected) - len(complete))
+
+
+def association_stats(method, metric, complete, factors, dropped=0):
+    """交互查询和离线发布共用相同的街镇相关系数、秩次及回归线计算。"""
     y = [row[metric] for row in complete]
     analyses = []
     for factor in factors:
@@ -106,7 +111,7 @@ def township_associations(db, method, metric, units, factors):
         analyses.append({"factor": factor, "pearson": pearson, "spearman": spearman,
                          "line": line, "points": points})
     return {"method": method, "metric": metric, "n": len(complete),
-            "dropped": len(selected) - len(complete), "analyses": analyses}
+            "dropped": dropped, "analyses": analyses}
 
 
 def expansion_analysis(db, metric, units):

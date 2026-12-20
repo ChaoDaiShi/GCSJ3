@@ -21,11 +21,19 @@ def handler(public_api, database, frontend):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=frontend, **kwargs)
 
+        def end_headers(self):
+            # 批次号沿用时，JSON 内容仍可更新。入口页和同名图件在重用前也须向服务核对。
+            path = urlsplit(self.path).path
+            if path.startswith(ANALYSIS) or (path.startswith("/api/v1/") and path.endswith(".json")):
+                self.send_header("Cache-Control", "no-store")
+            elif path.startswith("/api/v1/") or not Path(path).suffix or path.endswith(".html"):
+                self.send_header("Cache-Control", "no-cache")
+            super().end_headers()
+
         def reply(self, status, payload):
             body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)

@@ -1,16 +1,18 @@
-"""Compute the local dashboard topics from the optimized 30 m classification."""
+"""逐模型计算 30 米两期分类专题。同一投影网格共用空间权重，分类结果分别统计。"""
 
 import math
 
 import geopandas as gpd
 import numpy as np
 import rasterio
+import shapely
+from scipy.sparse import csr_matrix
 from pyproj import Transformer
 from rasterio.features import rasterize
 from scipy.ndimage import label
 
 from rs_urban.detector import detect, discretize, q_statistic
-from rs_urban.spatial import area_ellipse, make_grid, metric_crs, transition_polygons, zonal_factors
+from rs_urban.spatial import area_ellipse, metric_crs, polygons, zonal_factors
 
 DISTRICT_ID = '510114'  # 新都区区级汇总使用的行政区划代码。
 # 地形分区使用稳定的英文键写入结果，页面据此显示中文名称。
@@ -26,14 +28,54 @@ def share(numerator, denominator):
     return float(numerator / denominator * 100) if denominator else None
 
 
-def transition_matrix(transitions, geometry, codes):
-    # transitions 是双期均有效区域的土地转移面，geometry 是当前区或街镇边界。
-    # 矩阵以平方千米记录相交面积。行对应 1992 年，列对应 2021 年，类别码 1–4 转为下标 0–3。
-    clipped = transitions.geometry.intersection(geometry).area.to_numpy() / 1e6
-    matrix = np.zeros((len(codes), len(codes)), dtype=float)
-    np.add.at(matrix, (transitions.from_class.to_numpy() - 1,
-                       transitions.to_class.to_numpy() - 1), clipped)
-    return matrix
+def grid_weights(district, transform, shape, crs, size=500):
+    """把像元与格网的精确相交面积存为稀疏矩阵。格网起点及编号与 spatial.make_grid 一致。"""
+    xmin, ymin, xmax, ymax = district.bounds
+    xs = np.arange(math.floor(xmin / size) * size, xmax, size)
+    ys = np.arange(math.floor(ymin / size) * size, ymax, size)
+    x, y = (a.ravel() for a in np.meshgrid(xs, ys))
+    boxes = shapely.box(x, y, x + size, y + size)
+    clipped = shapely.intersection(boxes, district)
+    keep = shapely.area(clipped) > 0
+    grid = gpd.GeoDataFrame({
+        'grid_id': [f'{i // len(xs)}_{i % len(xs)}' for i in np.flatnonzero(keep)],
+        'area_m2': shapely.area(clipped[keep]), 'geometry': clipped[keep],
+    }, crs=crs)
+    # 500 米不能被 30 米整除，先沿两套网格的全部分界切分，再对区界上的碎片精确裁切。
+    def parts(start, step, n, lines):
+        cuts = np.unique(np.r_[start + np.arange(n + 1) * step, lines, lines[-1] + size])
+        centre = (cuts[:-1] + cuts[1:]) / 2
+        cell = np.floor((centre - start) / step).astype(int)
+        block = np.floor((centre - lines[0]) / size).astype(int)
+        return cuts, cell, block
+
+    rows, cols = shape
+    xx, cc, gx = parts(transform.c, transform.a, cols, xs)
+    yy, rr, gy = parts(transform.f, transform.e, rows, ys)
+    inside = rasterize([(district, 1)], out_shape=shape, transform=transform, dtype='uint8')
+    edge = rasterize([(district.boundary, 1)], out_shape=shape, transform=transform,
+                     all_touched=True, dtype='uint8')
+    iy, ix = np.nonzero(((gy >= 0) & (gy < len(ys)) & (rr >= 0) & (rr < rows))[:, None]
+                        & ((gx >= 0) & (gx < len(xs)) & (cc >= 0) & (cc < cols)))
+    pix = rr[iy] * cols + cc[ix]
+    block = gy[iy] * len(xs) + gx[ix]
+    weights = np.diff(xx)[ix] * np.diff(yy)[iy] * inside.flat[pix]
+    boundary = edge.flat[pix] > 0
+    bx, by = ix[boundary], iy[boundary]
+    cells = shapely.box(xx[bx], yy[by], xx[bx + 1], yy[by + 1])
+    weights[boundary] = shapely.area(shapely.intersection(cells, district))
+    matrix = csr_matrix((weights, (block, pix)), shape=(len(boxes), rows * cols))[keep]
+    matrix.eliminate_zeros()
+    if not np.allclose(matrix.sum(axis=1).A1, grid.area_m2, atol=1e-4, rtol=1e-9):
+        raise ValueError('500 米格网与行政边界交面积核对失败')
+    return grid, matrix
+
+
+def built_ellipse(mask, transform, crs, district):
+    """只对共同有效区的建设面求面积矩。连通面内部不重叠，无需合并其余地类。"""
+    built = polygons(mask, mask, transform, crs, 'built')
+    parts = shapely.get_parts(shapely.intersection(built.geometry.to_numpy(), district))
+    return area_ellipse(shapely.multipolygons(parts[shapely.get_type_id(parts) == 3]))
 
 
 def patch_metrics(classes, observed, code, cell_km2):
@@ -83,24 +125,14 @@ def terrain_for_unit(mask, first, last, added, zones, twi, distance, threshold, 
     return terrain, flood
 
 
-def compute_topics(candidate, boundary, static, codes, expected_area):
-    # candidate 指向分类批次产物，boundary 是含区和街镇图层的 GPKG，static 是四波段协变量栅格。
-    # codes 是四类的固定顺序，expected_area 是扩张模块给出的共同有效面积，用来核对转移矩阵。
+def compute_topics(first, last, boundary, static, codes, transfer_rows, grid_plan):
+    """复用同一模型的精确转移矩阵，地形、斑块、重心和驱动均基于该模型的两期栅格。"""
     years = (1992, 2021)
-    with rasterio.open(candidate / 'change_1992_2021_30m.tif') as ds:
-        change, transform, crs = ds.read(1), ds.transform, ds.crs
+    grid_base, weights, transform, crs = grid_plan
     metric_crs(crs)
-    classes = []
-    for year in years:
-        with rasterio.open(candidate / f'lulc_{year}_final_30m.tif') as ds:
-            if (ds.transform, ds.crs, ds.shape) != (transform, crs, change.shape):
-                raise ValueError('分类与建设变化不在同一网格')
-            classes.append(ds.read(1))
-    first, last = classes
-    # 变化图编码为 0 无效、1 稳定建设、2 新增建设、3 建设转出、4 两期均非建设。
-    # common 还要求各期都具有合法类别。面积换算使用投影网格像元宽高（米）。
-    common = (change > 0) & np.isin(first, codes) & np.isin(last, codes)
-    added = common & (change == 2)
+    classes = first, last
+    common = np.isin(first, codes) & np.isin(last, codes)
+    added = common & (first != 1) & (last == 1)
     cell_km2 = abs(transform.a * transform.e) / 1e6
     district = gpd.read_file(boundary, layer='study_area').to_crs(crs).geometry.union_all()
     towns = gpd.read_file(boundary, layer='townships').to_crs(crs)
@@ -108,15 +140,11 @@ def compute_topics(candidate, boundary, static, codes, expected_area):
         {'unit_id': str(row.unit_id), 'name': row.name} for row in towns.itertuples(index=False)
     ]
     zones_by_town = rasterize(
-        # 街镇按像元中心赋码，0 是背景。转移面积另用矢量边界精确相交。
         [(geometry, index) for index, geometry in enumerate(towns.geometry, 1)],
         out_shape=common.shape, transform=transform, dtype='uint8',
     )
-    transitions = transition_polygons(first, last, common, transform, crs, district)
-    # 按起止类合并碎片，后续按相同的转移组合汇总。
-    transitions = transitions.dissolve(by=['from_class', 'to_class'], as_index=False)
     with rasterio.open(static) as ds:
-        if (ds.transform, ds.crs, ds.shape) != (transform, crs, change.shape):
+        if (ds.transform, ds.crs, ds.shape) != (transform, crs, common.shape):
             raise ValueError('地形水文与分类栅格网格不一致')
         elevation, slope, twi, distance = ds.read(masked=True).astype(float).filled(np.nan)
     threshold = float(np.quantile(twi[common & np.isfinite(twi)], 0.8))
@@ -127,12 +155,11 @@ def compute_topics(candidate, boundary, static, codes, expected_area):
         (slope >= 2) & (slope < 5) & (elevation >= 505) & (elevation < 530),
         (slope >= 5) & (slope <= 15) & (elevation >= 530) & (elevation <= 602),
     ], [5, 1, 2, 3], default=4)
-    transfer_rows, zone_stats, flood_rows, conversion, patterns = [], [], [], [], []
-    for index, (unit, shape) in enumerate(zip(units, [district, *towns.geometry], strict=True)):
+    zone_stats, flood_rows, conversion, patterns = [], [], [], []
+    by_id = {item['unit_id']: item for item in transfer_rows}
+    for index, unit in enumerate(units):
         unit_id = unit['unit_id']
-        matrix = transition_matrix(transitions, shape, codes)
-        area = float(matrix.sum())
-        transfer_rows.append({'unit_id': unit_id, 'comparable_area_km2': area, 'matrix_km2': matrix.tolist()})
+        matrix = np.asarray(by_id[unit_id]['matrix_km2'])
         conversion.append({
             # 类别 2（耕地）转到类别 1（建设用地）。新增总量取转入列，排除稳定建设格。
             # 目前缺少正式农田参考边界，对应叠置面积用空值表达。
@@ -147,13 +174,10 @@ def compute_topics(candidate, boundary, static, codes, expected_area):
         terrain, flood = terrain_for_unit(mask, first, last, added, terrain_codes, twi, distance, threshold, cell_km2)
         zone_stats.extend({'unit_id': unit_id, **row} for row in terrain)
         flood_rows.extend({'unit_id': unit_id, **row} for row in flood)
-    if not math.isclose(transfer_rows[0]['comparable_area_km2'], expected_area, abs_tol=1e-5):
-        raise ValueError('转移矩阵与扩张统计的共同有效面积不闭合')
-    if not math.isclose(sum(row['comparable_area_km2'] for row in transfer_rows[1:]), expected_area, abs_tol=1e-5):
-        raise ValueError('街镇转移面积与区级统计不闭合')
-
-    points = [area_ellipse(transitions.loc[transitions[key] == 1].geometry.union_all())
-              for key in ('from_class', 'to_class')]
+    if not np.allclose(np.sum([row['matrix_km2'] for row in transfer_rows[1:]], axis=0),
+                       transfer_rows[0]['matrix_km2'], atol=1e-5, rtol=0):
+        raise ValueError('街镇转移矩阵与区级统计不闭合')
+    points = [built_ellipse(common & (image == 1), transform, crs, district) for image in classes]
     to_wgs84 = Transformer.from_crs(crs, 4326, always_xy=True)
     # coordinates 是地图使用的经纬度。area_ellipse 的半轴是标准差的根号 2 倍。
     # 椭圆轴的方位以正北为 0°，按轴的对称性归入 0–180°。
@@ -164,19 +188,24 @@ def compute_topics(candidate, boundary, static, codes, expected_area):
     } for year, point in zip(years, points, strict=True) if point]
     dx, dy = (points[1][axis] - points[0][axis] for axis in ('x', 'y'))
 
-    # 500 m 格网先要求法定网格内共同有效覆盖率达到 80%。
-    # make_grid 的 ueii 是按法定网格面积与年数归一后的值。乘年数并除覆盖率，得到
-    # 新增面积 / 共同有效面积 × 100。这里沿用 ueii 字段名供地理探测器读取。
-    construction = transitions.loc[transitions.change_id == 2, ['change_id', 'geometry']]
-    observed = transitions.geometry.union_all()
-    grid = make_grid(district, observed, construction, 500, years[1] - years[0], 0.8, crs)
-    grid['ueii'] = grid['ueii'] * (years[1] - years[0]) / grid['coverage']
+    # 先逐模型核对整个研究区的新增、可比面积，再筛出覆盖率达到 80% 的格网。
+    grid = grid_base.copy()
+    grid['common_m2'] = weights @ common.ravel()
+    grid['added_m2'] = weights @ added.ravel()
+    for key, field in [('common_m2', 'comparable_area_km2'), ('added_m2', 'added_km2')]:
+        if not math.isclose(grid[key].sum() / 1e6, transfer_rows[0][field], abs_tol=1e-5):
+            raise ValueError(f'格网与全区 {field} 面积不闭合')
+    grid = grid.loc[grid.common_m2 >= grid.area_m2 * 0.8].copy()
+    # 沿用探测器内部的 ueii 列名，因变量为新增建设占共同有效面积的百分比。
+    grid['ueii'] = grid.added_m2 / grid.common_m2 * 100
     arrays = dict(elevation=elevation, slope=slope, twi=twi, river_distance=distance)
     # 各因子的格网均值同样需要 80% 有效覆盖。探测器在因变量和四因子均完整的格网计算。
     grid = zonal_factors(grid, arrays, transform, common, 0.8)
     drivers = detect(grid, list(arrays), bins=5, permutations=199, seed=42)
     # 将分层数改成 4、5、6 时沿用同一组完整格网，使 q 的变化对应分层方案。
     complete = grid[grid.grid_id.astype(str).isin(drivers['grid_ids'])]
+    drivers['grid_values'] = {key: complete[key].tolist() for key in arrays}
+    drivers['added_share_pct'] = complete.ueii.tolist()
     sensitivity = [
         {'factor': name, 'bins': bins,
          'q': q_statistic(complete.ueii, discretize(complete[name], bins)[0])}

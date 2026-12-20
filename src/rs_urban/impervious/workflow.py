@@ -18,7 +18,7 @@ from .inputs import (WORLDCOVER_CODES, binary_classes, grid_from_aoi, load_scene
                      read_category, worldcover_fractions, write_tif)
 from .labels import consensus, sample_patches, sample_strata, split_blocks
 from .diagnostics import training_review_order, weak_diagnostics
-from .models import (AGREEMENT_MEMBERS, BASE_FEATURES, CONTEXT_FEATURES, SPECTRAL, agreement_map, change_codes,
+from .models import (AGREEMENT_MEMBERS, BASE_FEATURES, CONTEXT_FEATURES, CONTEXT_MODELS, SPECTRAL, agreement_map, change_codes,
                      fit_model, predict, predictors, scores)
 
 BLOCK_FILE = "frozen_blocks.gpkg"
@@ -407,9 +407,8 @@ def run(data, batch, out, review_file=None):
         experiments = {"A_rf_spectral": ("rf", basic, wr, wc, A)}
         if len(hr):
             experiments["B1_rf_hard_negatives"] = ("rf", basic, r, c, B)
-        experiments.update(B2_rf_context=("rf", enriched, r, c, B),
-                           C_xgboost_context=("xgboost", enriched, r, c, B),
-                           D_rf_patch_context=("rf", enriched, r, c, B))
+        for method, algorithm in CONTEXT_MODELS.items():
+            experiments[method] = (algorithm, enriched, r, c, B)
         hard_by_year[y], quality_by_year[y] = {}, {}
         for name, (algorithm, matrix, rr, cc, codes) in experiments.items():
             balanced = name == "D_rf_patch_context"
@@ -418,11 +417,14 @@ def run(data, batch, out, review_file=None):
             hard, quality, probability = predict(model, matrix, valid, study, cfg["certainty"])
             write_tif(out/f"{name}_{y}_class.tif", quality, grid, 255)
             write_tif(out/f"{name}_{y}_score.tif", probability, grid, -9999)
-            # A 为固定基线，C 为算法对照，分别交付矢量，不替用户选冠军。
-            if name in ("A_rf_spectral", "C_xgboost_context"):
+            # 为像元基线与两个替代分类器提供可直接在 QGIS 打开的矢量。
+            if name in ("A_rf_spectral", "C_xgboost_context", "F_extra_trees_context"):
                 vector_classes(out/f"{name}_{y}.shp", quality, grid, district, metadata["acquired"])
+            weighting = "class_and_patch" if balanced else "class"
+            if algorithm == "knn":
+                weighting = "distance"
             joblib.dump(dict(estimator=model, year=y, scene=metadata["product_id"],
-                             weighting="class_and_patch" if balanced else "class",
+                             weighting=weighting,
                              certainty=cfg["certainty"],
                              features=BASE_FEATURES if matrix is basic else CONTEXT_FEATURES,
                              hard_negatives=0 if name == "A_rf_spectral" else len(hr)),
@@ -486,6 +488,9 @@ def run(data, batch, out, review_file=None):
     change_checks(out, design, reviews, changes)
     export_training_queue(review_file, split, out)
     report = dict(evidence="preliminary_weak_labels", experiments=status, certainty=cfg["certainty"],
+                  context_models=CONTEXT_MODELS, training_seed=cfg["seed"],
+                  feature_names={method: list(CONTEXT_FEATURES if method in CONTEXT_MODELS else BASE_FEATURES)
+                                 for method in sorted(hard_by_year[1992].keys() | hard_by_year[2021].keys())},
                   agreement_members=list(AGREEMENT_MEMBERS),
                   independent_accuracy="partial_reference" if any(len(r) for r in reviews.values()) else "pending_manual",
                   area_inference="mapped_area_only", model_selection="none",

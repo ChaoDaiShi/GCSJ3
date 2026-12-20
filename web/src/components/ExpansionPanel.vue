@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { Download, RefreshCw } from '@lucide/vue'
 import ChartFigure from './ChartFigure.vue'
 import { expansionBars, expansionMetrics, fmt, townshipScatter } from '../chartOptions'
@@ -17,6 +17,7 @@ const { result: applied, loading, error, execute } = useAnalysis<ExpansionQuery>
 const sort = ref<'value' | 'name' | 'delta'>('value')
 const focus = ref<string | null>(null)
 const diagnosticMethod = ref(available.value[0]?.id ?? 'baseline')
+watch(() => available.value[0]?.id, (id) => { if (id) diagnosticMethod.value = id })
 const activeMetric = computed(() => applied.value?.metric ?? (props.live ? 'net_km2' : metric.value))
 const activeInfo = computed(() => expansionMetrics[activeMetric.value])
 const groups = computed(() => available.value.map((method) => ({
@@ -83,7 +84,7 @@ function exportCsv() {
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
   const link = document.createElement('a')
   link.href = url
-  link.download = `townships-${props.runId}-${activeMetric.value}.csv`
+  link.download = `townships-${groups.value.map(group => group.id).join('-')}-${activeMetric.value}.csv`
   link.click()
   URL.revokeObjectURL(url)
 }
