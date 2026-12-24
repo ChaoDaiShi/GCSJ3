@@ -115,39 +115,43 @@ class DenseCRF:
         n = self.n_nodes
         c = self.n_classes
 
-        # 当像元数较小 (<= 4000) 时预计算高斯核矩阵以加速多次迭代，大图幅则采用分块动态计算以节约内存
-        precomputed_kernels: list[tuple[np.ndarray | None, np.ndarray, float]] = []
+        # 小图幅预计算稠密高斯核；大图幅改用 3σ 截断的近邻稀疏核，避免 n² 内存。
+        dense_kernels: list[tuple[np.ndarray, float]] = []
+        sparse_kernels: list[tuple[np.ndarray, np.ndarray, float]] = []
         for feats, compat in active_pairwise:
             if n <= 4000:
                 diff = feats[:, :, None] - feats[:, None, :]
                 dist_sq = np.sum(diff**2, axis=0)
-                kernel = np.exp(-0.5 * dist_sq)
-                precomputed_kernels.append((kernel, feats, compat))
+                dense_kernels.append((np.exp(-0.5 * dist_sq), compat))
             else:
-                precomputed_kernels.append((None, feats, compat))
+                from scipy.spatial import cKDTree
+                neighbours = min(48, n - 1)
+                tree = cKDTree(feats.T.astype(np.float64))
+                distances, indices = tree.query(feats.T, k=neighbours, workers=-1)
+                distances = distances.astype(np.float32)
+                weights = np.exp(-0.5 * distances**2)
+                # 距离已按核带宽归一化，3σ 以外贡献可忽略；截断同时降低每次迭代的运算量。
+                weights[distances > 3.0] = 0.0
+                sparse_kernels.append((indices.astype(np.int32), weights, compat))
 
         for _ in range(n_iter):
             # total_message 累加其他像元对各类别的支持，空间或光谱越相似，贡献通常越大。
             total_message = np.zeros((c, n), dtype=np.float32)
             q_t = q.T.astype(np.float32)  # shape (n, c)
 
-            for kernel, feats, compat in precomputed_kernels:
-                if kernel is not None:
-                    # 空间卷积消息传递: (K @ Q.T - Q.T).T (扣除自身节点)
-                    msg_t = kernel @ q_t - q_t
-                    total_message += compat * msg_t.T
-                else:
-                    # 分块矩阵乘法
-                    chunk_size = 2000
-                    msg_chunked = np.empty((n, c), dtype=np.float32)
-                    for start_idx in range(0, n, chunk_size):
-                        end_idx = min(start_idx + chunk_size, n)
-                        f_chunk = feats[:, start_idx:end_idx]
-                        diff = f_chunk[:, :, None] - feats[:, None, :]
-                        dist_sq = np.sum(diff**2, axis=0)
-                        k_chunk = np.exp(-0.5 * dist_sq)
-                        msg_chunked[start_idx:end_idx] = k_chunk @ q_t - q_t[start_idx:end_idx]
-                    total_message += compat * msg_chunked.T
+            for kernel, compat in dense_kernels:
+                # 空间卷积消息传递: (K @ Q.T - Q.T).T (扣除自身节点)
+                total_message += compat * (kernel @ q_t - q_t).T
+            for indices, weights, compat in sparse_kernels:
+                msg = np.empty((n, c), dtype=np.float32)
+                block = 100_000
+                for start_idx in range(0, n, block):
+                    end_idx = min(start_idx + block, n)
+                    qn = q_t[indices[start_idx:end_idx]]
+                    msg[start_idx:end_idx] = (
+                        np.einsum('bk,bkc->bc', weights[start_idx:end_idx], qn) - q_t[start_idx:end_idx]
+                    )
+                total_message += compat * msg.T
 
             # 更新未归一化对数概率并重新进行 softmax 归一化
             logits = -self.unary + total_message

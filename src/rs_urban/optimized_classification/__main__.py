@@ -34,6 +34,7 @@ import json
 import os
 import subprocess
 import sys
+import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -690,6 +691,7 @@ def main(argv: list[str] | None = None) -> int:
 
     except Exception as exc:
         end_iso = datetime.now(timezone.utc).isoformat()
+        traceback.print_exc()
         print(f"Error during stage '{stage}': {exc}", file=sys.stderr)
         cmd_record = {
             "command": command_str,
