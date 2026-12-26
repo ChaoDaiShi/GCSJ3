@@ -1,7 +1,8 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap');
+@import '@fontsource-variable/manrope';
+@import '@fontsource/ibm-plex-mono/latin-400.css';
 
 :root {
-  font-family: 'DM Sans', 'Noto Sans SC', sans-serif;
+  font-family: 'Manrope Variable', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   color: #252c29;
   background: #f4f6f3;
   font-synthesis: none;

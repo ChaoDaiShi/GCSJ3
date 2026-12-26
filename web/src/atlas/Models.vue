@@ -1,0 +1,259 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { ArrowLeftRight, Download } from '@lucide/vue'
+import { fmt, pct, signed, exportCsv, type Experiment, type Town, type Survey } from './data'
+import StoryLink from './StoryLink.vue'
+import MethodChart from './MethodChart.vue'
+import SceneStrip from './SceneStrip.vue'
+import SurfaceLab from './SurfaceLab.vue'
+import type { Palette } from './surface'
+
+const props = defineProps<{ experiment: Experiment; district: Town; pixel?: {row:number;column:number}; scenes:Survey[]; palettes:Palette }>()
+const emit = defineEmits<{ settled: [] }>()
+const route = useRoute()
+const binary = ref(false)
+const year = defineModel<number>('year',{ required:true })
+const index = ref(year.value===1992 ? 0 : 1)
+watch(year, value => {
+  if (grid.value.year!==value) setGrid(value===1992 ? 0 : 1)
+})
+const pair = ref([2,3])
+const algos = [
+  { name:'像元 SVM', kind:'6 个反射率波段', note:'用支持向量机划分每个像元的光谱特征，作为最精简的参照。' },
+  { name:'像元随机森林', kind:'13 维像元特征', note:'把六个反射率波段与七个光谱指数交给多棵决策树投票。' },
+  { name:'对象 Stacking', kind:'22 维地块特征', note:'SLIC 划分地块，随机森林、LightGBM 和 CatBoost 分别预测，再由逻辑回归融合。' },
+  { name:'Stacking + DenseCRF', kind:'对象集成与空间优化', note:'结合光谱相似度和邻近关系调整像元标签，减少零散错分，也可能抹去细小地物。' },
+]
+const grids = computed(() => props.experiment.grids)
+const grid = computed(() => grids.value[index.value])
+const names = computed(() => algos.map((a,i) => ({ ...a, index:i, score:grid.value.scores[i] })).filter(row => row.score != null))
+const winner = computed(() => [...names.value].sort((a,b) => b.score!-a.score!)[0])
+const diff = computed(() => grid.value.scores[pair.value[1]]! - grid.value.scores[pair.value[0]]!)
+function setGrid(i:number) {
+  index.value = i
+  year.value = grid.value.year
+  if (pair.value.some(v => grid.value.scores[v] == null)) pair.value = [2,3]
+}
+function toggle(value:boolean) {
+  binary.value = value
+  if (value && index.value === 2) setGrid(1)
+}
+watch(() => route.fullPath, () => {
+  if (route.name === 'impervious') toggle(true)
+  if (route.name === 'comparison') toggle(false)
+}, { immediate:true })
+function choose(side:number, id:number) {
+  const next = [...pair.value]
+  if (next[1-side] === id) next[1-side] = next[side]
+  next[side] = id
+  pair.value = next
+}
+const focusMethod = ref(4)
+const weak = computed(() => props.experiment.weak.map(e => ({
+  ...e,
+  periods:e.counts.map(([errors,samples]) => ({ errors, samples, share:samples ? errors/samples : null })),
+})))
+const focus = computed(() => weak.value[focusMethod.value])
+const period = computed(() => focus.value.periods[index.value])
+const broadest = computed(() => weak.value.reduce((a,b) => a.coverage > b.coverage ? a : b))
+function shade(ratio:number|null, coverage=false) {
+  if (ratio==null) return {}
+  const alpha = Math.max(0,Math.min(1,coverage ? (ratio-70)/30 : ratio/.04))
+  return {
+    backgroundColor:'rgba('+(coverage ? '25,77,112,' : '161,56,30,')+alpha+')',
+    color:alpha>.60 ? '#fff' : '#172923',
+  }
+}
+function download() {
+  if (binary.value) {
+    exportCsv('不透水面_弱标签_' + grid.value.year, [['方法','误报点','可判点','误报点占可判点_%','两期可判面积占比_%'],
+      ...weak.value.map(e => {
+        const v = e.periods[index.value]
+        return [e.model,v.errors,v.samples,v.share==null ? null : +(v.share*100).toFixed(2),e.coverage]
+      })])
+  } else {
+    exportCsv('同批留出_算法对比', [['年份','分辨率_m','空间组','像元数', ...algos.map(a => a.name + '_OA_%'),'最终建设用地F1'],
+      ...grids.value.map(g => [g.year,g.meters,g.groups,g.pixels,...g.scores,g.built_f1])])
+  }
+}
+</script>
+
+<template>
+  <section id="methods" class="methods">
+    <div class="atlas-container atlas-grid method-hero">
+      <div class="method-story" data-reveal>
+        <span class="part">04 / Model comparison</span>
+        <h2>同一片土地，<br>两种估计相差 <em>{{ fmt(experiment.difference,3) }}</em> km²</h2>
+        <p class="prose">把 {{ fmt(district.comparable_area_km2) }} km² 可比区内的像元先合成地块，再结合相邻像元调整类别，得到另一套扩张估计。两套结果都基于 30 m 网格。要判断哪种方法更可靠，还得看同批留出样本。</p>
+        <div class="model-net">
+          <div><span>原交付 · 像元随机森林</span><b>{{ fmt(district.net_km2,3) }} <small>km²</small></b></div>
+          <div><span>对象集成 + DenseCRF</span><b>{{ fmt(experiment.new_net,3) }} <small>km²</small></b></div>
+        </div>
+      </div>
+      <SceneStrip v-if="pixel" :pixel="pixel" :scenes="scenes"/>
+    </div>
+
+    <SurfaceLab v-if="pixel" joint :pixel="pixel" :palettes="palettes" @settled="emit('settled')"/>
+    <div id="experiments" class="atlas-container methods-body">
+      <div class="bars-title method-head">
+        <div class="line-tabs" role="group" aria-label="分类任务">
+          <button :aria-pressed="!binary" @click="toggle(false)">四类土地覆盖</button>
+          <button :aria-pressed="binary" @click="toggle(true)">不透水面</button>
+        </div>
+        <div class="row-tools">
+          <div class="switch-set" role="group" aria-label="算法对比网格">
+            <button v-for="(g,i) in grids.slice(0,binary ? 2 : 3)" :key="i" :aria-pressed="i===index" @click="setGrid(i)">{{ g.year }} · {{ g.meters }} m</button>
+          </div>
+          <button class="flat-link" aria-label="导出当前实验 CSV" title="导出实验表" @click="download"><Download :size="17"/></button>
+        </div>
+      </div>
+
+      <div v-if="!binary" class="atlas-grid model-detail">
+        <div class="oa-chart">
+          <h3>同网格总体精度 <small>OA / %</small></h3>
+          <p class="note">当前网格含 {{ grid.groups }} 个空间留出组，共 {{ fmt(grid.pixels,0) }} 个像元。<b>{{ winner.name }}</b> 的正确分类比例最高，为 <b>{{ fmt(winner.score) }}%</b>。</p>
+          <MethodChart :grids="grids" :index="index" :names="algos.map(a=>a.name)" :pair="pair" @choose="setGrid" @compare="pair=$event"/>
+          <p v-if="grid.meters===15" class="note warn">15 m 只供 2021 年单年对照。最终分类的耕地 F1 为 0，两种像元方案均未在该网格上评估。</p>
+          <p v-else class="note">这里使用同一轮实景实验的留出样本。原交付采用另一套样本，在下方单独复核。</p>
+        </div>
+        <div class="pair-readout">
+          <div class="bars-title"><h3>方法 A 与 B</h3><button class="flat-link" aria-label="交换对比方法" @click="pair=[pair[1],pair[0]]"><ArrowLeftRight :size="16"/>交换</button></div>
+          <div v-for="(id,side) in pair" :key="side" class="pair-block">
+            <label><span>{{ side ? 'B' : 'A' }}</span>
+              <select :aria-label="'对比方法 ' + (side ? 'B' : 'A')" :value="id" @change="choose(side,Number(($event.target as HTMLSelectElement).value))">
+                <option v-for="a in names" :key="a.index" :value="a.index">{{ a.name }}</option>
+              </select>
+              <b>{{ fmt(grid.scores[id]) }}%</b>
+            </label>
+            <p class="note">{{ algos[id].kind }}。{{ algos[id].note }}</p>
+          </div>
+          <div class="model-delta" aria-live="polite">
+            <span>{{ grid.year }} · {{ grid.meters }} m　总体精度 B − A</span>
+            <strong :class="{ negative:diff<0 }">{{ signed(diff) }} <small>个百分点</small></strong>
+          </div>
+          <p class="note">按表中两位小数的 OA 相减。{{ grid.year }} 年 {{ grid.meters }} m 最终方案的建设用地 F1 为 {{ fmt(grid.built_f1,3) }}。</p>
+          <p class="note" v-if="index===1 && pair.includes(2) && pair.includes(3)">2021 年 30 m 网格上，DenseCRF 改对了 2,416 个留出像元，也把 270 个原本正确的像元改错了。</p>
+        </div>
+      </div>
+
+      <div v-else class="atlas-grid model-detail">
+        <div class="weak-chart">
+          <h3>误报与覆盖范围如何权衡？</h3>
+          <p class="note">前两列按各年训练区的空间四折验证结果，列出误报点占本方案可判点的比例。最后一列统计两期都可明确判类的面积占全区的比例。</p>
+          <table class="weak-matrix" aria-label="五种不透水面方案的误报与可判面积">
+            <thead>
+              <tr><th scope="col">方案</th>
+                <th v-for="(g,j) in grids.slice(0,2)" :key="g.year" scope="col" :class="{ focused:j===index }">{{ g.year }}<small>误报 / 可判</small></th>
+                <th scope="col">两期<small>可判面积</small></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(r,i) in weak" :key="r.model">
+                <th scope="row" :class="{ focused:i===focusMethod }">{{ r.model }}</th>
+                <td v-for="(v,j) in r.periods" :key="j">
+                  <button :aria-pressed="i===focusMethod && j===index" :style="shade(v.share)"
+                    :aria-label="grids[j].year+' 年 '+r.model+'，误报 '+v.errors+' 点，可判 '+v.samples+' 点'"
+                    @click="focusMethod=i; setGrid(j)">
+                    {{ pct(v.share) }}<small>{{ v.errors }} / {{ fmt(v.samples,0) }}</small>
+                  </button>
+                </td>
+                <td><span :style="shade(r.coverage,true)">{{ fmt(r.coverage) }}%</span></td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="note">赭色越深，误报点占比越高（0–4%）。蓝色越深，可判面积占比越高（70–100%）。点选任一年份下的数值查看方案。</p>
+        </div>
+        <aside class="pair-readout" aria-live="polite">
+          <h3>{{ focus.model }}</h3>
+          <p class="prose">{{ grid.year }} 年的 {{ fmt(period.samples,0) }} 个可判点中，{{ period.errors }} 个被误报为不透水面，占 {{ pct(period.share) }}。</p>
+          <div class="model-delta"><span>两期均可判定的区域占全区面积</span>
+            <strong>{{ fmt(focus.coverage) }}<small>%</small></strong></div>
+          <p class="note" v-if="focus.coverage < broadest.coverage">比可判范围最大的 {{ broadest.model }} 少 {{ fmt(broadest.coverage-focus.coverage) }} 个百分点。</p>
+          <p class="note" v-else>该方案的两期可判面积占比最高。覆盖范围大，不代表分类更准确。</p>
+          <p v-if="focusMethod===4" class="note">光谱随机森林、邻域随机森林和邻域 XGBoost 都以至少 0.65 的分数判为同一类时，方案 E 才给出结果。</p>
+          <p class="note">这些点由已有地图共同标注。各方案可判点集合不同，不能直接比较误报个数，也不能将表中占比视作独立验证的误报率。</p>
+        </aside>
+      </div>
+      <StoryLink to="accuracy" :question="'回到 '+year+' 年原交付，错误主要发生在哪两类地物之间？'"/>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.methods { padding:var(--section) 0 clamp(20px,2vw,34px); }
+.method-story { grid-column:1/8; }
+.method-story em { color:var(--pine); font-weight:560; font-style:normal; }
+.method-story .prose { max-width:34em; margin-top:20px; }
+.model-net { display:flex; gap:clamp(26px,4vw,72px); margin-top:27px; }
+.model-net span { color:var(--faded); font-size:14px; }
+.model-net b { display:block; font-size:clamp(32px,3vw,54px); line-height:1.25; font-weight:540; letter-spacing:-.035em; margin-top:4px; }
+.model-net > div:last-child b,.model-detail .note b { color:var(--pine); }
+.model-net small { font-size:.42em; letter-spacing:0; }
+.methods-body { padding-top:clamp(45px,5.5vw,92px); }
+.methods-body .line-tabs { border:0; }
+.method-head { border-bottom:1px solid var(--hairline); }
+.method-head .row-tools { padding-bottom:14px; }
+.method-head .line-tabs button { font-size:20px; padding-bottom:22px; padding-top:7px; }
+.model-detail { margin-top:42px; }
+.oa-chart,.weak-chart { grid-column:1/7; }
+.oa-chart h3 small { font:14px var(--mono); margin-left:8px; }
+.model-detail .note { margin-top:12px; }
+.oa-chart .warn { color:#974420; }
+.pair-readout { grid-column:8/-1; border-top:2px solid var(--forest); padding-top:20px; }
+.pair-block { padding:20px 0; }
+.pair-block + .pair-block { border-top:1px solid var(--hairline); }
+.pair-block label { display:flex; align-items:center; gap:10px; }
+.pair-block label b { font-size:16px; font-weight:600; }
+.pair-block label span { font:15px var(--mono); background:#deeadc; color:#176043; border-radius:50%; width:32px; height:32px; display:grid; place-items:center; }
+.pair-block select { min-width:0; flex:1; padding:9px 11px; border:1px solid var(--hairline); border-radius:5px; background:white; color:var(--forest); font-size:15px; font-weight:570; }
+.model-delta { border-top:1px solid var(--hairline); padding-top:18px; }
+.model-delta span { font-size:13px; color:var(--faded); }
+.model-delta strong { display:block; margin-top:6px; font-size:clamp(38px,3.3vw,60px); letter-spacing:-.035em; line-height:1.15; font-weight:530; color:#194d70; }
+.model-delta strong.negative { color:#af3f2b; }
+.model-delta small { font-size:.37em; letter-spacing:0; }
+.weak-matrix { margin:20px -3px 0; width:calc(100% + 6px); table-layout:fixed; border-spacing:3px; }
+.weak-matrix th { color:var(--faded); font-size:14px; font-weight:520; padding:6px 0; }
+.weak-matrix th:first-child { text-align:left; width:27%; }
+.weak-matrix th.focused { color:var(--forest); font-weight:700; }
+.weak-matrix td { padding:0; background:#fff; }
+.weak-matrix td > * { display:grid; place-content:center; gap:4px; width:100%; border:0; padding:0; font-size:clamp(15px,1.3vw,20px); font-weight:600; min-height:clamp(65px,5.3vw,86px); }
+.weak-matrix small { display:block; font-size:12px; font-weight:450; }
+.weak-matrix button:hover { box-shadow:inset 0 0 0 1px #1c433c; }
+.weak-matrix button[aria-pressed=true] { outline:2px solid var(--forest); box-shadow:inset 0 0 0 2px #fff; }
+.pair-readout .prose { margin:23px 0; }
+@media(max-width:1070px) {
+  .pair-readout { grid-column:7/-1; margin-left:22px; }
+  .method-story { grid-column:1/7; }
+  .method-story h2 { font-size:clamp(24px,2.9vw,35px); }
+}
+@media(max-width:820px) {
+  .method-story { grid-column:1/-1; }
+  .method-hero { row-gap:32px; }
+  .oa-chart,.weak-chart,.pair-readout { grid-column:1/-1; margin:0; }
+  .model-detail { row-gap:38px; margin-top:32px; }
+  .method-head { border-bottom:0; }
+  .method-head .row-tools { width:100%; justify-content:space-between; gap:6px; padding:0; }
+  .method-head .line-tabs { width:100%; border-bottom:1px solid var(--hairline); }
+  .method-head .line-tabs button { padding:0 0 15px; font-size:17px; }
+}
+@media(max-width:720px) {
+  .method-story h2 { font-size:clamp(21px,6.05vw,34px); }
+  .model-net { gap:26px; margin-top:26px; }
+  .model-net span { font-size:12px; }
+  .model-net b { font-size:30px; }
+  .method-head .switch-set button { padding-inline:8px; font-size:11px; }
+  .pair-block select { font-size:14px; }
+  .pair-block label b { font-size:14px; }
+  .weak-matrix th { font-size:12px; }
+  .weak-matrix small { font-size:11px; }
+  .weak-matrix td > * { font-size:14px; min-height:60px; }
+}
+@media(max-width:380px) {
+  .method-head .switch-set button { padding-inline:5px; font-size:10px; }
+  .model-net { gap:16px; }
+  .model-net span { font-size:11px; }
+  .weak-matrix small { font-size:10px; }
+  .weak-matrix td > * { font-size:13px; }
+}
+</style>

@@ -1,137 +1,160 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
-import {
-  Activity, BarChart3, BookOpen, Cloud, ExternalLink, FileStack, GitCompareArrows, Layers3,
-  Mountain, LayoutDashboard, Sparkles, Waypoints,
-  Map as MapIcon, Menu, RefreshCw, Settings2, X,
-} from '@lucide/vue'
-import { animateIn, animateOut, cancelMotion } from './motion'
+import { ArrowUpRight, Database, Menu, RefreshCw, Settings2, X, Maximize, Minimize } from '@lucide/vue'
 import { useReleaseStore } from './stores/release'
+import { chapters, routeChapters } from './atlas/data'
+import './atlas/style.css'
 
+const AtlasPage = defineAsyncComponent(() => import('./atlas/AtlasPage.vue'))
 const route = useRoute()
 const release = useReleaseStore()
-const sidebarOpen = ref(false)
-const settingsOpen = ref(false)
+const isAtlas = computed(() => release.manifest?.resources.atlas?.status === 'ready')
+const story = computed(() => isAtlas.value && !!routeChapters[String(route.name)])
+const isCover = computed(() => story.value && scrolled.value < 54)
+const menu = ref<HTMLDialogElement | null>(null)
+const settings = ref(false)
 const apiInput = ref(release.apiBase)
 const apiError = ref('')
-const apiField = ref<HTMLInputElement | null>(null)
-const pageTitle = computed(() => String(route.meta.title || '项目总览'))
-const isPublished = computed(() => release.manifest?.release_state === 'published')
+const active = ref('intro')
+const scrolled = ref(0)
+const progress = ref(0)
+const full = ref(false)
+const canExpand = document.fullscreenEnabled
 
-const navigation = [
-  { name: '项目', links: [
-    { label: '项目总览', to: '/', icon: LayoutDashboard },
-    { label: '分析工作台', to: '/workbench', icon: Activity },
-    { label: '时空地图', to: '/map', icon: MapIcon },
-  ] },
-  { name: '分类与变化', links: [
-    { label: '分类算法对比', to: '/comparison', icon: GitCompareArrows },
-    { label: '不透水面分类', to: '/impervious', icon: Layers3 },
-    { label: '街镇扩张', to: '/expansion', icon: BarChart3 },
-    { label: '地类转移', to: '/transitions', icon: Waypoints },
-  ] },
-  { name: '专题与成果', links: [
-    { label: '驱动因素', to: '/drivers', icon: Sparkles },
-    { label: '地形与洪涝', to: '/terrain', icon: Mountain },
-    { label: '耕地与景观', to: '/landscape', icon: Layers3 },
-    { label: '政策叠加', to: '/policies', icon: BookOpen },
-    { label: '成果中心', to: '/results', icon: FileStack },
-  ] },
+const routes = [
+  ['/', '项目总览'], ['/workbench', '分析工作台'], ['/map', '时空地图'], ['/comparison', '算法对比'],
+  ['/impervious', '不透水面'], ['/accuracy', '分类精度'], ['/expansion', '街镇扩张'],
+  ['/transitions', '地类转移'], ['/drivers', '驱动因素'], ['/terrain', '地形与洪涝'],
+  ['/landscape', '耕地与景观'], ['/policies', '政策叠加'], ['/results', '成果中心'],
 ]
+const readingOrder = [
+  chapters[0], chapters[1], { id:'surface', name:'三维探索' }, chapters[2], chapters[3],
+  chapters[4], { id:'distribution', name:'联合分布' }, { id:'experiments', name:'方法矩阵' }, chapters[5], chapters[6],
+]
+const links = computed(() => isAtlas.value
+  ? readingOrder.map(item => ({ ...item, to: '/#' + item.id }))
+  : routes.map(([to, name]) => ({ id: to, name, to })))
+const primary = computed(()=>isAtlas.value ? links.value.filter(link=>!['intro','distribution','experiments','sources'].includes(link.id)) : links.value.slice(0,6))
 
-async function openSettings() {
-  sidebarOpen.value = false
+function openMenu(config = false) {
+  settings.value = config
   apiInput.value = release.apiBase
   apiError.value = ''
-  settingsOpen.value = true
-  await nextTick()
-  apiField.value?.focus()
+  menu.value?.showModal()
 }
-
-function saveSettings() {
+async function saveSettings() {
   try {
     release.updateApiBase(apiInput.value)
-    settingsOpen.value = false
-    release.refresh()
-  } catch (cause) {
-    apiError.value = (cause as Error).message
+    await release.refresh()
+    if (release.error) apiError.value = release.error
+    else menu.value?.close()
+  } catch (error) {
+    apiError.value = (error as Error).message
   }
 }
-
-onMounted(() => release.refresh())
+function onScroll() {
+  scrolled.value = window.scrollY
+  const height = document.documentElement.scrollHeight - window.innerHeight
+  progress.value = height > 0 ? Math.min(1, Math.max(0, window.scrollY / height)) : 0
+  if (!story.value) return
+  const current = readingOrder.filter(({ id }) =>
+    (document.getElementById(id)?.getBoundingClientRect().top ?? Infinity) <= window.innerHeight * .34)
+  const id = current.at(-1)?.id
+  active.value = progress.value > .99 ? 'sources' : (id==='distribution'||id==='experiments') ? 'methods' : id || 'intro'
+}
+function syncFull() { full.value = !!document.fullscreenElement }
+function toggleFull() {
+  if (full.value) void document.exitFullscreen()
+  else void document.documentElement.requestFullscreen()
+}
+watch(() => route.fullPath, () => { menu.value?.close(); nextTick(onScroll) })
+onMounted(() => {
+  void release.refresh()
+  onScroll()
+  window.addEventListener('scroll', onScroll, { passive: true })
+  window.addEventListener('resize', onScroll)
+  document.addEventListener('fullscreenchange', syncFull)
+})
+onUnmounted(() => {
+  window.removeEventListener('scroll', onScroll)
+  window.removeEventListener('resize', onScroll)
+  document.removeEventListener('fullscreenchange', syncFull)
+})
 </script>
 
 <template>
-  <div class="app-shell">
-    <Transition name="fade"><button v-if="sidebarOpen" type="button" class="mobile-scrim" aria-label="关闭导航" @click="sidebarOpen = false"></button></Transition>
-    <aside class="sidebar" :class="{ 'sidebar-open': sidebarOpen }">
-      <RouterLink to="/" class="brand" @click="sidebarOpen = false">
-        <span class="brand-mark"><span></span><span></span><span></span><span></span></span>
-        <span class="brand-copy"><strong>新都遥感</strong><small>城市扩张分析 · 1992—2021</small></span>
-      </RouterLink>
-
-      <nav class="side-nav" aria-label="主导航">
-        <div v-for="group in navigation" :key="group.name" class="nav-group">
-          <div class="nav-heading">{{ group.name }}</div>
-          <RouterLink
-            v-for="item in group.links"
-            :key="item.to"
-            :to="item.to"
-            class="nav-link"
-            :class="{ 'nav-link-active': route.path === item.to || (route.name === 'accuracy' && item.to === '/comparison') }"
-            @click="sidebarOpen = false"
-          >
-            <component :is="item.icon" :size="17" :stroke-width="1.8" />
-            <span>{{ item.label }}</span>
+  <div class="atlas-site" :class="{ 'is-cover': isCover, 'is-archive': story }">
+    <a href="#atlas-main" class="skip-main">跳到正文</a>
+    <header class="atlas-head">
+      <div class="atlas-container nav-bar">
+        <RouterLink class="atlas-brand" :to="story ? '/#intro' : '/'" aria-label="新都遥感图志首页">
+          <svg width="38" height="38" viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 14 22 4l20 10-20 10zM2 22l20 10 20-10M2 30l20 10 20-10" />
+            <path d="m12 14 10-5 10 5-10 5z" fill="currentColor" stroke="none"/>
+          </svg>
+          <span>新都遥感<small>XINDU ATLAS</small></span>
+        </RouterLink>
+        <nav aria-label="主导航" class="primary-nav">
+          <RouterLink v-for="item in primary" :key="item.id" :to="item.to"
+            :class="{ selected: isAtlas ? active === item.id : route.path === item.to }"
+            :aria-current="(isAtlas ? active === item.id : route.path === item.to) ? 'location' : undefined">
+            {{ item.name }}
           </RouterLink>
+        </nav>
+        <div class="head-actions">
+          <button v-if="canExpand" class="nav-square nav-full" :title="full ? '退出全屏' : '全屏展示'" :aria-label="full ? '退出全屏' : '全屏展示'" @click="toggleFull">
+            <Minimize v-if="full" :size="17"/><Maximize v-else :size="17"/>
+          </button>
+          <RouterLink :to="isAtlas ? '/#sources' : '/results'" class="nav-data" :aria-current="active==='sources'?'location':undefined">
+            <Database :size="15"/>数据与成果<ArrowUpRight :size="15"/>
+          </RouterLink>
+          <button class="nav-square nav-menu" :class="{ 'legacy-menu': !isAtlas }" aria-label="打开目录" @click="openMenu()"><Menu :size="23"/></button>
         </div>
-      </nav>
-
-      <div class="sidebar-bottom">
-        <div class="sidebar-status">
-          <span class="status-led" :class="{ 'status-led-on': isPublished }"></span>
-          <div><strong>{{ isPublished ? '批次已发布' : '等待成果发布' }}</strong><small>{{ release.manifest?.run_id || '暂无批次' }}</small></div>
-          <button class="icon-button tiny" title="刷新接口状态" aria-label="刷新接口状态" @click="release.refresh()"><RefreshCw :size="14" :class="{ spinning: release.loading }" /></button>
-        </div>
-        <button class="nav-link settings-link" @click="openSettings"><Settings2 :size="17" /><span>接口设置</span></button>
       </div>
-    </aside>
+      <div class="read-progress" :style="{ transform: 'scaleX(' + progress + ')' }"></div>
+    </header>
 
-    <main class="main-area">
-      <header class="topbar">
-        <div class="topbar-left">
-          <button class="icon-button mobile-menu" title="打开导航" aria-label="打开导航" @click="sidebarOpen = true"><Menu :size="19" /></button>
-          <div class="breadcrumbs"><span>新都区遥感分析</span><span class="crumb-slash">/</span><strong>{{ pageTitle }}</strong></div>
+    <main id="atlas-main">
+      <section v-if="!release.manifest && (release.loading || release.error)" class="atlas-state">
+        <div class="state-copy"><span class="atlas-kicker">XINDU / LANDSAT</span>
+          <h1>{{ release.loading ? '正在读取新都遥感成果' : '暂时无法连接成果服务' }}</h1>
+          <p v-if="release.error">{{ release.error }}</p>
+          <div v-if="!release.loading" class="row-tools"><button class="atlas-action" @click="release.refresh"><RefreshCw :size="16"/>重新连接</button>
+            <button class="flat-link" @click="openMenu(true)">接口设置</button></div>
         </div>
-        <div class="topbar-actions">
-          <div class="release-chip" :class="{ 'release-chip-live': isPublished }"><span></span>{{ isPublished ? (release.manifest?.data_origin === 'mock' ? '联调示例' : '真实成果') : '未发布' }}</div>
+      </section>
+      <AtlasPage v-else-if="story" :key="release.manifest?.run_id || ''" @settings="openMenu(true)" @ready="onScroll" />
+      <div v-else-if="release.checkedAt" class="legacy-body">
+        <div class="atlas-container legacy-top">
+          <button class="flat-link" @click="openMenu()"><Menu :size="17"/>全部专题</button>
+          <span>{{ route.meta.title }}</span>
+          <button class="flat-link" @click="openMenu(true)"><Settings2 :size="17"/>接口设置</button>
         </div>
-      </header>
-
-      <div v-if="release.error" class="connection-banner">
-        <Cloud :size="16" /><span>{{ release.error }}</span>
-        <button @click="release.refresh()">重试</button>
-        <button class="banner-close" aria-label="关闭" @click="release.error = null"><X :size="15" /></button>
+        <RouterView />
       </div>
-      <RouterView v-slot="{ Component, route: currentRoute }">
-        <Transition appear mode="out-in" :css="false" @enter="animateIn" @leave="animateOut" @enter-cancelled="cancelMotion">
-          <div :key="String(currentRoute.name)" class="route-stage"><component :is="Component" /></div>
-        </Transition>
-      </RouterView>
     </main>
 
-    <Transition name="dialog">
-    <div v-if="settingsOpen" class="modal-backdrop" @click.self="settingsOpen = false" @keydown.esc="settingsOpen = false">
-      <section class="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-        <div class="modal-head"><h2 id="settings-title">接口设置</h2><button class="icon-button" aria-label="关闭" @click="settingsOpen = false"><X :size="18" /></button></div>
-        <label class="field-label" for="api-base">API 基地址</label>
-        <input id="api-base" ref="apiField" v-model="apiInput" class="text-input" spellcheck="false" placeholder="/api/v1/" @keyup.enter="saveSettings" />
-        <p v-if="apiError" class="query-error" role="alert">{{ apiError }}</p>
-        <p v-else class="field-hint">默认连接当前站点的 <code>/api/v1/</code>。</p>
-        <div class="modal-foot"><span class="connection-test"><span class="status-led" :class="{ 'status-led-on': isPublished }"></span>{{ release.checkedAt ? `上次检查 ${release.checkedAt.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}` : '尚未检查' }}</span><button class="primary-button" @click="saveSettings"><ExternalLink :size="15" />保存并连接</button></div>
-      </section>
-    </div>
-    </Transition>
+    <dialog ref="menu" class="atlas-menu" @click="($event.target === menu) && menu?.close()">
+      <div class="menu-pane">
+        <header><span>{{ settings ? '接口设置' : '图志目录' }}</span>
+          <button class="nav-square" aria-label="关闭" @click="menu?.close()"><X :size="22"/></button></header>
+        <template v-if="!settings">
+          <nav aria-label="完整目录">
+            <RouterLink v-for="(item, index) in links" :key="item.id" :to="item.to" @click="menu?.close()">
+              <small>{{ String(index + 1).padStart(2, '0') }}</small>{{ item.name }}<ArrowUpRight :size="18"/>
+            </RouterLink>
+          </nav>
+          <button class="flat-link" @click="openMenu(true)"><Settings2 :size="16"/>接口设置</button>
+        </template>
+        <form v-else @submit.prevent="saveSettings">
+          <label for="api-input">成果 API 地址</label>
+          <input id="api-input" v-model="apiInput" placeholder="/api/v1/" required />
+          <p>本机服务通过 <code>/api/v1/</code> 读取发布文件和分析结果。</p>
+          <p v-if="apiError" role="alert">{{ apiError }}</p>
+          <button type="submit" class="atlas-action" :disabled="release.loading">连接并刷新 <ArrowUpRight :size="17"/></button>
+        </form>
+      </div>
+    </dialog>
   </div>
 </template>

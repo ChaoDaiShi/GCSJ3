@@ -1,0 +1,21 @@
+# 图志背景素材
+
+三张备选背景均由内置 ImageGen 生成，按原始尺寸转码为 WebP，保留在 `web/src/atlas/art/`。默认封面使用两景真实 Landsat 产品的植被指数图。耕地和卫星背景只在切换封面主题后出现，并带有 AI 标识。河流图片留作备选。以上三张素材都未用于分类、面积计算、地名定位和精度估计。
+
+## river.webp
+
+```text
+Use case: photorealistic-natural. Create an exquisite very wide 16:9 editorial aerial landscape photograph for a cinematic geography microsite cover, full-bleed, landscape format. No text, no graphics, no visible labels. A high oblique photography flight above a lush Chinese plain at the rural–urban fringe of Chengdu, Sichuan, in the clear early morning after rain. The hero is one elegant natural deep teal river sweeping in a very distinct sinuous S curve from the bottom center-right (x=66%) to the upper right through a sea of geometric rice paddies and dense green strips of trees. ONE slender realistic modern bridge in the middle distance, a few real small white houses with dark roofs tucked into the tree lines, a distant band of modern pale high-rise residential towers receding into atmospheric haze in upper right, with soft blue mountains very far away. No dramatic peaks; the terrain is a wide plain. Dimensional layers of deep cool jade tree canopies, finely divided muted olive, spring-green fields, minute golden rim light and a reflecting river shaded deep turquoise with one silver streak. Striking natural contrast and vivid photographic detail. A few wisps of low mist around the right midground, uninterrupted visibility below. Restrained sophisticated premium National Geographic documentary photography, realistic architectural scale, atmospheric perspective, precise Leica texture, gentle film grain. Strong asymmetric composition: interest concentrated on the center and right, the left 42 percent is quieter, shadowed, very deep emerald trees and fields for later text placement. The horizon is within the upper fifth, minimal sky. Do not add lettering, maps, annotations, type, UI, logos, collage, borders, or watermark. Do not show any typography. Not a drone mockup, not a drawing.
+```
+
+## fields.webp
+
+```text
+Use case: photorealistic-natural. A second editorial photograph, landscape 16:9. Exact vertical straight-down 90 degree aerial photograph of a patchwork of narrow rice paddies and green farmland at the rural fringe of northern Chengdu plain, China. A striking textured tapestry of natural geometric narrow rectangular green rice paddies and bone-colored dirt pathways pointing at elegant angles to the frame. A band of dark teal water canal, thin olive tree shadows, a small cluster of white farmhouses with blue-gray roofs tucked among trees towards the right, warm late summer light on alternating deep green, golden celery, mint green and muted yellow-green farmland parcels. Small coherent details, exquisitely natural with an abstract photographic composition, full bleed, high-end art direction for a scientific journal. No horizon or sky. Real believable, authentic, no surreal objects, no western-style suburban grid. No text, no graphics, no frames, no logos, no typography or watermark. A photograph filling the entire frame.
+```
+
+## orbit.webp
+
+```text
+Use case: photorealistic-natural. Wide 16:9 landscape editorial image for the chapter of a geography visual story about earth observation, realistic aerospace documentary art. An exquisitely detailed, credible original small rectangular Earth observation satellite, silver and gold instrument bus covered in crinkled champagne foil with one genuine dark navy rectangular photovoltaic solar panel on a thin boom, no logos. The camera looks diagonally down from low Earth orbit at the limb of Earth over the lush greens and soft cloud banks of a river basin in Asia. Strong rim light along the spacecraft, one thin electric cyan rim of the atmosphere, deep shadow, small dramatic Earth curvature rotating from lower left to mid right, very dark ink teal outer space, almost black at the top and left with quiet negative space. Compose satellite at x 71% y 48%, recognizable silhouette, filling about 36% of frame width against the dark sky, very rich detailed photographic metallic textures. Refined poetic, restrained, confident scientific journal spread, credible photography. No text, no UI, no typography, no manmade lines, no logos, no starscape fantasy, no lens flares, no extra rockets, no astronaut. Fill entire frame.
+```

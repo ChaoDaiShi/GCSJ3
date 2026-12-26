@@ -6,6 +6,14 @@ import ResultsView from './views/ResultsView.vue'
 const router = createRouter({
   history: createWebHistory(),
   scrollBehavior(to, from, saved) {
+    if (document.querySelector('.atlas') && (from.hash || to.hash)) {
+      if (to.fullPath === from.fullPath && to.hash) {
+        document.getElementById(to.hash.slice(1))?.scrollIntoView({
+          behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+        })
+      }
+      return
+    }
     return saved ?? (to.name !== from.name ? { top: 0 } : undefined)
   },
   routes: [

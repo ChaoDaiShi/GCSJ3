@@ -8,12 +8,34 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import numpy as np
+
 from rs_urban.accuracy_review import review_accuracy
 from rs_urban.web_analysis import driver_analysis, expansion_analysis, open_snapshot, options, township_associations
 
 
 ROOT = Path(__file__).resolve().parents[1]
 ANALYSIS = "/api/v1/analysis/"
+
+
+def probe_pixel(path, column, row):
+    """Read one registered pair, using unscaled display-independent data."""
+    if not path.is_file():
+        raise ValueError("该批次没有可供取样的地表反射率。")
+    values = np.load(path, mmap_mode="r", allow_pickle=False)
+    height, width = values.shape[:2]
+    if (type(row) is not int or type(column) is not int or
+            not (0 <= row < height and 0 <= column < width)):
+        raise ValueError("请选择影像窗口内的整数像元位置。")
+    pair = []
+    for sample in values[row, column]:
+        if not np.isfinite(sample).all():
+            pair.append(None)
+            continue
+        red, nir = float(sample[2]), float(sample[3])
+        ndvi = (nir - red) / (nir + red) if nir + red > 0 else None
+        pair.append({"bands": sample.tolist(), "ndvi": ndvi})
+    return {"column": column, "row": row, "pair": pair}
 
 
 def handler(public_api, database, frontend):
@@ -70,7 +92,8 @@ def handler(public_api, database, frontend):
 
         def do_POST(self):
             path = urlsplit(self.path).path
-            if path not in (f"{ANALYSIS}drivers", f"{ANALYSIS}expansion", f"{ANALYSIS}associations", f"{ANALYSIS}accuracy"):
+            if path not in (f"{ANALYSIS}drivers", f"{ANALYSIS}expansion", f"{ANALYSIS}associations",
+                            f"{ANALYSIS}accuracy", f"{ANALYSIS}probe"):
                 self.reply(404, {"error": "分析接口不存在。"})
                 return
             try:
@@ -84,6 +107,11 @@ def handler(public_api, database, frontend):
                 self.reply(400, {"error": "请求需要有效的 JSON 分析参数。"})
                 return
             run_id = payload.get("run_id")
+            if path.endswith("/probe"):
+                self.analysis(run_id, lambda _: probe_pixel(
+                    database / f"{run_id}.npy", payload.get("column"), payload.get("row"),
+                ), version=2)
+                return
             if path.endswith("/accuracy"):
                 self.analysis(run_id, lambda db: review_accuracy(db, payload.get("classes")), version=2)
                 return

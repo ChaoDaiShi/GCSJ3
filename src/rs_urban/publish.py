@@ -116,7 +116,7 @@ def publish_comparison(ctx, destination: Path, sources, data_origin="observed", 
                     ])
 
 
-def publish_archive(ctx, destination: Path, database=None):
+def publish_archive(ctx, destination: Path, database=None, *, atlas_builder=None):
     """Import available historical evaluation reports with their original scope."""
     config = ctx.config
     classes = config["classes"]
@@ -159,10 +159,10 @@ def publish_archive(ctx, destination: Path, database=None):
                       "townships": towns, "report_sha256": digest(statistics_path)},
     }
     return _publish(ctx, destination, database, "observed", "accuracy-archive",
-                    lambda _stage, _run, _inputs: [method])
+                    lambda _stage, _run, _inputs: [method], atlas_builder=atlas_builder)
 
 
-def _publish(ctx, destination, database, data_origin, profile, build_methods):
+def _publish(ctx, destination, database, data_origin, profile, build_methods, *, atlas_builder=None):
     database = database or ctx.root / ".cache/web-analysis"
     database.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc)
@@ -188,6 +188,9 @@ def _publish(ctx, destination, database, data_origin, profile, build_methods):
         db_stage = Path(db_tmp) / "analysis.sqlite"
         create_snapshot(db_stage, methods, inputs)
         payloads = {"method_comparison": {"methods": methods}}
+        if atlas_builder is not None:
+            spectrum = Path(db_tmp) / "spectra.npy"
+            payloads["atlas"] = atlas_builder(stage, spectrum)
         if methods[0]["expansion"] is not None:
             payloads["expansion"] = methods[0]["expansion"]
         for name, data in payloads.items():
@@ -197,5 +200,7 @@ def _publish(ctx, destination, database, data_origin, profile, build_methods):
         write_json(manifest_path, manifest)
         stage.rename(runs / run_id)
         db_stage.replace(database / f"{run_id}.sqlite")
+        if atlas_builder is not None:
+            spectrum.replace(database / f"{run_id}.npy")
         manifest_path.replace(destination / "manifest.json")
     return run_id

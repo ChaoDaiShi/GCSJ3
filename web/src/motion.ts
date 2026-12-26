@@ -1,4 +1,4 @@
-import { gsap } from './vendor/gsap/index.js'
+import { gsap } from 'gsap'
 export const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 
 export function animateIn(element: Element, done?: () => void) {
