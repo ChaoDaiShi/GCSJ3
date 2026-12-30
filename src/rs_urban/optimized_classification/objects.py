@@ -46,7 +46,21 @@ from rs_urban.optimized_classification.contracts import (
 
 
 def segment_scene(image, valid, pixels_per_object, compactness, *, tile_size, halo):
-    """Run masked SLIC on overlapping windows and label connected core regions."""
+    """在带外扩边缘的窗口中运行 SLIC，仅回写各核心区的连通对象。
+
+    Args:
+        image: 按行、列、通道排列的影像。
+        valid: 与影像对齐的二维有效掩膜。
+        pixels_per_object: 目标对象面积折算的像元数。
+        compactness: 空间规则性相对于光谱相似性的权重。
+        tile_size: 核心区边长，单位为像元。
+        halo: 每侧参与分割的外扩宽度，单位为像元。
+
+    Returns:
+        与掩膜同形的对象编号栅格。背景为 0，相邻核心区之间不合并对象。
+
+    Raises:
+        ValueError: 对象覆盖范围与有效掩膜不一致。"""
     # image 的轴为行、列、通道，通道顺序为近红外、红光、绿光。valid 与图像逐像元对齐。
     # pixels_per_object 是目标对象面积折合的像元数。compactness 越大，超像素形状越规整。
     # tile_size 是分块核心边长，halo 是四周参与分割的额外像元宽度。
@@ -62,6 +76,7 @@ def segment_scene(image, valid, pixels_per_object, compactness, *, tile_size, ha
             y, x = max(top - halo, 0), max(left - halo, 0)
             window = (slice(y, bottom + halo), slice(x, right + halo))
             window_valid = valid[window]
+            # 以扩展窗口内的有效面积估算对象数。边缘参与聚类，写回时仅保留中心区。
             count = max(1, round(np.count_nonzero(window_valid) / pixels_per_object))
             if count == 1:
                 window_labels = window_valid
@@ -141,6 +156,7 @@ def build_objects(
 
     tile_size = int(slic_cfg.get('tile_size_pixels', 0))
     halo = int(slic_cfg.get('tile_halo_pixels', 0))
+    # 分块由配置显式开启。未设置块大小时，整景只调用一次 SLIC。
     if tile_size:
         segments = segment_scene(slic_img, mask_bool, target_area_m2 / pixel_area_m2,
                                  compactness, tile_size=tile_size, halo=halo)
@@ -183,6 +199,7 @@ def build_objects(
     seg_features_dict: dict[int, dict[str, Any]] = {}
     if len(valid_seg_ids) > 0:
         seg_valid = segments[mask_bool]
+        # 以对象编号为下标计数，再按同一编号累加每个波段。和除以像元数得到对象均值。
         pixel_counts = np.bincount(seg_valid)
 
         # 逐特征波段向量化累加并求均值

@@ -247,7 +247,8 @@ def train_predict_stacking(
         n_jobs=1,  # 基模型内部已并行；顺序调度各折，避免多层同时占满 CPU。
     )
 
-    # 拟合并核验四分类类别编码
+    # fit 内部用 splits 生成元模型的训练数据。这里的验证折仍属于训练集，
+    # 不能用它替代最终评价所用的外部留出地块。
     stacking_clf.fit(X_train_df, y_train)
     if not np.array_equal(stacking_clf.classes_, np.array(CLASS_ORDER)):
         raise ValueError(

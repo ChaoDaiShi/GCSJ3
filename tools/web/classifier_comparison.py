@@ -70,6 +70,7 @@ def train_object_models(run, out):
     labels = train.class_id.to_numpy()
     for algorithm in SINGLE_MODELS:
         model = fit_single_model(algorithm, train[features], labels, seed=42)
+        # argmax 得到概率列下标。object_map 先用 classes_ 恢复地类，再按对象编号回填。
         encoded = model.predict_proba(objects[features]).argmax(axis=1)
         image = object_map(objects.segment_id, encoded, segments, model.classes_)
         with rasterio.open(out/f"object_{algorithm}.tif", "w", **profile) as dst:
@@ -111,11 +112,13 @@ def grid_predictions(run, year, resolution, independent=None):
     objects = pd.read_csv(run/"object_features.csv")
     fitted = joblib.load(run/"stacking/model.joblib")
     x = objects[list(fitted.feature_names_in_)]
+    # 直接读取在全部训练对象上拟合的三个基模型，单独制图时跳过第二层逻辑回归。
     for name, estimator in fitted.named_estimators_.items():
         prediction = estimator.predict(x)
         yield f"object_{name}", object_map(objects.segment_id, prediction, segments, fitted.classes_), list(x.columns)
 
     probability = read(run/"stacking/probabilities.tif", all_bands=True)
+    # 四个波段固定对应类别 1 至 4。沿波段轴找最大概率，保留 0 表示无数据。
     before = np.where(np.all(probability >= 0, axis=0), probability.argmax(axis=0) + 1, 0)
     yield "stacking_before_crf", before.astype("uint8"), list(x.columns)
     yield "obia_stacking", read(run/f"final/lulc_{year}_{resolution}m.tif"), list(x.columns)

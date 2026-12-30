@@ -155,6 +155,7 @@ def train_predict_baselines(
             ("classifier", SVC(kernel=kernel_val, C=c_val, gamma=gamma_val, random_state=seed)),
         ]
     )
+    # RBF 核按标准化后的光谱距离衡量相似性。C 越大，训练时对违反间隔的惩罚越重。
     svm_model.fit(x_train_6, y_train)
 
     # 保存 svm_6band.joblib 与 svm_6band.json
@@ -219,6 +220,7 @@ def train_predict_baselines(
         class_weight=class_weight,
         random_state=rf_seed,
     )
+    # 与 SVM 同时改变了算法和输入（增加 7 个指数），二者精度差不能单独归因于算法。
     rf_model.fit(x_train_13, y_train)
 
     # 保存 rf_indices.joblib 与 rf_indices.json

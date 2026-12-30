@@ -1,4 +1,4 @@
-"""随机森林模型训练与全景滑动窗口分类推理模块（P1-C）。
+"""像元随机森林基线与四分类、不透水面实验共用的单模型训练入口。
 
 主要功能与科学处理流程：
 1. train_classifier:
@@ -8,7 +8,7 @@
    - 计算训练集及划分元数据的 SHA256 哈希签名，构建标准化模型持久化包与训练审计元数据。
 
 2. predict_raster_windowed:
-   - 采用分块流式滑动窗口（iter_windows）对整景 10 波段特征栅格执行无缝推理预测；
+   - 采用分块流式滑动窗口（iter_windows）对整景多波段特征栅格执行无缝推理预测；
    - 严格核对特征栅格与有效掩膜的空间参考、仿射变换及行列号一致性；
    - 仅对有效像元（valid_features == 1 且数值有限且非 NoData）代入模型预测，无效像元赋为 0（NoData）；
    - 输出 Byte 类型的原始土地利用分类栅格（lulc_{year}_raw_30m.tif），并写入与配置一致的标准 RGBA 色彩映射表。
@@ -44,7 +44,20 @@ SINGLE_MODELS = ("mlp", "knn", "logistic", "extra_trees")
 
 
 def fit_single_model(algorithm: str, x, labels: np.ndarray, seed: int) -> Pipeline | ExtraTreesClassifier:
-    """仅用当前训练集拟合分类器。四分类保留原始地类编码，二分类由调用方转成 0、1。"""
+    """拟合单个分类器，保留调用方传入的类别编码。
+
+    Args:
+        algorithm: mlp、knn、logistic 或 extra_trees。
+        x: 训练矩阵，形状为（样本数，特征数）。四分类每行为一个对象，
+            不透水面实验每行为一个像元。
+        labels: 与各行对应的地类编号（1 至 4）或二分类标签（0、1）。
+        seed: 控制 MLP 权重初始化或极端随机树的随机抽样。
+
+    Returns:
+        已拟合的极端随机树或含标准化步骤的流水线。预测概率列按 classes_ 排列。
+
+    Raises:
+        ValueError: algorithm 不属于上述四种模型。"""
     if algorithm == "extra_trees":
         # 每棵树使用全部训练样本。在随机抽取的特征上试随机阈值，按基尼不纯度择优。
         # 树模型直接读取原始特征，按训练集类别频数平衡权重，不需要标准化。
@@ -59,12 +72,15 @@ def fit_single_model(algorithm: str, x, labels: np.ndarray, seed: int) -> Pipeli
         # 在标准化特征空间寻找 7 个邻居，按距离加权。地理坐标不参与计算。
         classifier = KNeighborsClassifier(n_neighbors=7, weights="distance", algorithm="brute")
     elif algorithm == "logistic":
+        # 这里直接学习特征与地类的关系。Stacking 中的逻辑回归则学习如何组合概率。
         classifier = LogisticRegression(C=1.0, max_iter=1000)
     else:
         raise ValueError(f"未知单模型：{algorithm}")
+    # 均值和标准差只从本次训练行估计。预测时复用它们，避免待测区域影响尺度。
     pipeline = Pipeline([("scale", StandardScaler()), ("classifier", classifier)])
     if algorithm == "knn":
         return pipeline.fit(x, labels)
+    # KNN 已按邻居距离投票。MLP 和逻辑回归则在损失函数中提高少数类样本的权重。
     weights = compute_sample_weight("balanced", labels)
     return pipeline.fit(x, labels, classifier__sample_weight=weights)
 
@@ -136,7 +152,7 @@ def train_classifier(
 
     训练规范与流程：
     1. 校验输入文件存在性与字段完整性；
-    2. 按 config["features"]["order"] 严格提取 10 项特征列，构建训练特征矩阵 X 与目标地类 y；
+    2. 按 config["features"]["order"] 提取特征列（当前基线为 19 维），构建训练特征矩阵 X 与目标地类 y；
     3. 读取模型超参数（树木棵数、叶节点最小样本数、最大特征数比例、类别权重、并发线程数等），实例化 RandomForestClassifier；
     4. 拟合分类器模型；
     5. 读取或计算划分元数据 split.json 与 train.csv 的 SHA256 哈希值；
@@ -198,7 +214,8 @@ def train_classifier(
     class_weight = model_cfg.get("class_weight", "balanced_subsample")
     n_jobs = model_cfg.get("n_jobs", -1)
 
-    # 实例化并拟合随机森林分类器
+    # 默认每棵树有放回抽样，balanced_subsample 按该树抽到的类别频数计算权重。
+    # sqrt 限制每个节点通常考察的候选特征数，减少各树反复选择相同特征的机会。
     estimator = RandomForestClassifier(
         n_estimators=n_estimators,
         min_samples_leaf=min_samples_leaf,
@@ -295,14 +312,14 @@ def predict_raster_windowed(
     class_nodata: int = 0,
     chunk_size: int = 512,
 ) -> None:
-    """采用滑动窗口机制逐块对 10 波段特征栅格执行模型推理，生成分类 Byte 栅格并写入色彩映射表。
+    """采用滑动窗口机制逐块对多波段特征栅格执行模型推理，生成分类 Byte 栅格并写入色彩映射表。
 
     空间一致性核查：
     - 检查 features_path 与 valid_features_path 的坐标系、仿射变换及尺寸是否严格一致；
     - 检查波段数量与波段描述是否与配置的 feature_names 一致。
 
     Args:
-        features_path (Path): 10 波段特征栅格 GeoTIFF 路径。
+        features_path (Path): 按训练列顺序组织的多波段特征栅格路径。
         valid_features_path (Path): 特征有效掩膜 GeoTIFF 路径。
         output_raw_path (Path): 输出的原始分类栅格路径。
         estimator (RandomForestClassifier): 训练好的随机森林模型。
@@ -386,6 +403,8 @@ def predict_raster_windowed(
 
                 # 若窗口内存在有效像元，转置后批量预测
                 if np.any(valid_mask):
+                    # 掩膜取出 N 个有效像元，转置为 N 行、每行一个特征向量。
+                    # 森林取各树类别概率的均值，再选最大项。用同一掩膜按原顺序写回。
                     X_window = feat_block[:, valid_mask].T
                     preds = estimator.predict(X_window)
                     out_block[valid_mask] = preds.astype(np.uint8)

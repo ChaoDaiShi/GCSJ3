@@ -46,6 +46,7 @@ def predictors(sr, qa_valid):
     basic = np.stack([*sr, ratio(nir-red, nir+red), ratio(green-swir1, green+swir1),
                       ratio(swir1-nir, swir1+nir),
                       ratio(swir1+red-nir-blue, swir1+red+nir+blue)], axis=-1)
+    # 窗口均值除以有效比例，相当于只对有效邻居求平均，避免边缘补零拉低反射率。
     fraction = uniform_filter(qa_valid.astype("float64"), size=3, mode="constant")
     means = [np.divide(uniform_filter(np.where(qa_valid, b, 0).astype("float64"),
                                      size=3, mode="constant"),
@@ -54,6 +55,7 @@ def predictors(sr, qa_valid):
     sq = uniform_filter(np.where(qa_valid, nir.astype("float64") ** 2, 0),
                         size=3, mode="constant")
     second = np.divide(sq, fraction, out=np.zeros_like(sq), where=fraction > 0)
+    # 由 E[X²] − E[X]² 求近红外方差。6 波段、4 指数、6 均值和 1 标准差共 17 维。
     std = np.sqrt(np.maximum(second - means[3] ** 2, 0))
     return basic, np.dstack([basic, *means, std]).astype("float32"), valid
 
@@ -71,6 +73,7 @@ def patch_weights(codes, patches):
 
 def fit_model(algorithm, matrix, codes, seed, patches=None):
     """以不透水为正例。KNN 按特征距离投票，D 做斑块等权，其他模型按类别平衡。"""
+    # 地图编码 1、2 映射为训练标签 1、0，因此 predict_proba 的第 2 列对应不透水面。
     y = (codes == 1).astype("uint8")
     counts = np.bincount(y, minlength=2)
     if not counts.all():
@@ -83,6 +86,7 @@ def fit_model(algorithm, matrix, codes, seed, patches=None):
     elif algorithm == "xgboost":
         from xgboost import XGBClassifier
 
+        # 提升树逐轮拟合当前损失的梯度信息，learning_rate 缩小每轮对模型分数的更新。
         model = XGBClassifier(n_estimators=240, max_depth=4, learning_rate=0.06,
                               tree_method="hist", n_jobs=4, random_state=seed)
     else:
@@ -100,6 +104,7 @@ def predict(model, matrix, valid, study, certainty):
         if len(ids):
             scores.flat[ids] = model.predict_proba(flat[ids])[:, 1]
     hard = np.where(valid, np.where(scores >= 0.5, 1, 2), np.where(study, 0, 255))
+    # 仅开区间内的有效像元记为 3（不确定），等于任一阈值时保留硬分类。
     quality = np.where(valid & (scores > 1-certainty) & (scores < certainty), 3, hard)
     return hard.astype("uint8"), quality.astype("uint8"), scores
 

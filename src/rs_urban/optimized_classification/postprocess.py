@@ -1,11 +1,12 @@
-"""阶段 C07: 有效域 DenseCRF 空间-光谱全连接条件随机场后处理模块。
+"""阶段 C07: 有效域 DenseCRF 空间与光谱条件随机场后处理模块。
 
 依据 2026-11-10 优化分类并发开发计划 (C07 契约规范)，读取 C06 阶段输出的 4 波段概率栅格
 与 22 维标准特征中的 NIR/Red/Green 波段，构建由负对数概率组成的一元能量项以及结合
 空间距离 (sigma_s=90m) 与空间-光谱双边核 (sigma_b=240m, sigma_r=0.10) 的成对势项，
 仅在有效掩膜域 (valid_mask == 1) 内执行均值场推断，输出 Byte 类型四分类最终图
 (final/lulc_{year}_{resolution_m}m.tif，类别 1..4，NoData 0) 与资源报告 (postprocess.json)。
-若系统缺少 pydensecrf C++ 扩展，无缝提供高保真 NumPy/SciPy 均值场 CRF 实现。
+可导入 pydensecrf 时调用其 DenseCRF，否则使用下方 NumPy/SciPy 实现。
+运行报告的 implementation 字段区分两条路径，大图稀疏近似仅用于后者。
 """
 
 from __future__ import annotations
@@ -41,11 +42,11 @@ except ImportError:
 
 
 class DenseCRF:
-    """高保真离线均值场全连接条件随机场 (DenseCRF) 实现。
+    """在有效像元上用 NumPy/SciPy 执行均值场推断。
 
-    严格遵循 Krähenbühl & Koltun (NIPS 2011) 均值场近似推断规范，实现与
-    pydensecrf.densecrf.DenseCRF 一致的公共接口 (setUnaryEnergy, addPairwiseEnergy, inference)，
-    确保在无 C++ 扩展编译环境的离线节点上 100% 可重现执行。
+    每列对应一个有效像元。节点数不超过 4,000 时计算所有节点对的核权重，
+    超过时分别为每个核建立近邻表。截断会改变参与更新的节点集合，
+    因此不能假定两种实现逐像元一致。
     """
 
     def __init__(self, n_nodes: int, n_classes: int) -> None:
@@ -125,12 +126,13 @@ class DenseCRF:
                 dense_kernels.append((np.exp(-0.5 * dist_sq), compat))
             else:
                 from scipy.spatial import cKDTree
+                # 查询点也在树中，48 个候选通常含自身。下面汇总时减去自身的概率向量。
                 neighbours = min(48, n - 1)
                 tree = cKDTree(feats.T.astype(np.float64))
                 distances, indices = tree.query(feats.T, k=neighbours, workers=-1)
                 distances = distances.astype(np.float32)
                 weights = np.exp(-0.5 * distances**2)
-                # 距离已按核带宽归一化，3σ 以外贡献可忽略；截断同时降低每次迭代的运算量。
+                # 在已选候选中将归一化距离超过 3 的权重置零。双边核距离还包含光谱差。
                 weights[distances > 3.0] = 0.0
                 sparse_kernels.append((indices.astype(np.int32), weights, compat))
 
@@ -144,9 +146,11 @@ class DenseCRF:
                 total_message += compat * (kernel @ q_t - q_t).T
             for indices, weights, compat in sparse_kernels:
                 msg = np.empty((n, c), dtype=np.float32)
+                # 近邻表在整个有效域建立。分批只限制临时数组大小，不切断跨批邻接关系。
                 block = 100_000
                 for start_idx in range(0, n, block):
                     end_idx = min(start_idx + block, n)
+                    # qn 的轴依次为中心像元、候选邻居、地类。沿邻居轴加权求和。
                     qn = q_t[indices[start_idx:end_idx]]
                     msg[start_idx:end_idx] = (
                         np.einsum('bk,bkc->bc', weights[start_idx:end_idx], qn) - q_t[start_idx:end_idx]
@@ -251,6 +255,7 @@ def refine_classification(
             or not np.allclose(probs_valid.sum(axis=0), 1.0, atol=1e-4)):
         tracemalloc.stop()
         raise ValueError("有效掩膜内存在缺测或未归一化的四类概率，无法进行 DenseCRF 推断")
+    # 概率越高，选该类的代价越小。两类概率接近时，空间和光谱信息更容易改变排序。
     unary_energy = -np.log(np.maximum(probs_valid, unary_min_prob)).astype(np.float32)
 
     # 4. 读取 22 维特征栅格中的双边参考通道 (NIR/Red/Green)
