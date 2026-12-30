@@ -8,6 +8,7 @@ import { fmt, pct, exportCsv } from './data'
 import ErrorBreakdown from './ErrorBreakdown.vue'
 import StoryLink from './StoryLink.vue'
 
+const props = withDefaults(defineProps<{ hasMultiyear?: boolean }>(), { hasMultiyear: false })
 const release = useReleaseStore()
 const { result, execute, loading, error } = useAnalysis<AccuracyReview>('accuracy', () => release.manifest!.run_id!)
 const classes = ['建设用地','耕地','林草','水体']
@@ -134,7 +135,8 @@ function save() {
       </div>
       <ErrorBreakdown v-if="!loading && !error && result?.methods.baseline" :years="result.methods.baseline"
         :selected="year" :classes="classes" @inspect="inspect"/>
-      <StoryLink to="sources" question="核对原始记录，下载科研组图"/>
+      <StoryLink :to="props.hasMultiyear ? 'multiyear' : 'sources'"
+        :question="props.hasMultiyear ? '拉长时间轴，四期扩张、热岛与驱动如何演变？' : '核对原始记录，下载科研组图'"/>
     </div>
   </section>
 </template>

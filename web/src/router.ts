@@ -26,6 +26,7 @@ const router = createRouter({
     { path: '/accuracy', name: 'accuracy', component: AnalysisView, meta: { title: '分类精度', section: '模型评价', resource: 'accuracy' } },
     { path: '/transitions', name: 'transitions', component: AnalysisView, meta: { title: '地类转移', section: '模型评价', resource: 'transitions' } },
     { path: '/drivers', name: 'drivers', component: AnalysisView, meta: { title: '驱动因素', section: '专题分析', resource: 'drivers' } },
+    { path: '/multiyear', name: 'multiyear', component: OverviewView, meta: { title: '四期演变', section: '空间分析' } },
     { path: '/terrain', name: 'terrain', component: AnalysisView, meta: { title: '地形与洪涝', section: '专题分析', resource: 'terrain' } },
     { path: '/landscape', name: 'landscape', component: AnalysisView, meta: { title: '耕地与景观', section: '专题分析', resource: 'landscape' } },
     { path: '/policies', name: 'policies', component: AnalysisView, meta: { title: '政策叠加', section: '专题分析', resource: 'policies' } },

@@ -83,6 +83,7 @@ def poly_stats(geoms, arrays, transform, shape_hw) -> dict[str, list[float]]:
 
 
 def components(mask: np.ndarray, min_pixels: int, transform):
+    """把二值候选掩膜按连通域切分成独立斑块，过滤掉面积过小的碎斑并转为矢量多边形。"""
     lab, n = ndimage.label(mask)
     if n == 0:
         return []
@@ -99,10 +100,11 @@ def components(mask: np.ndarray, min_pixels: int, transform):
 
 
 def greedy_spread(gdf, quota: int, size_bins=None):
-    """按得分降序、保持最小间距地挑选；size_bins 用于面积分档均衡取样。"""
+    """按得分降序、保持最小间距（≥1.5 km）地挑选候选；size_bins 用于城镇按大/中/小面积均衡抽样，避免全挑工业园。"""
     picked = []
 
     def far_enough(row):
+        # 强制候选之间保持空间分散，覆盖全区 9 个街镇而不是扎堆在同一片区
         return all(((row.cx - p.cx) ** 2 + (row.cy - p.cy) ** 2) ** 0.5 >= MIN_SEPARATION_M
                    for p in picked)
 
@@ -175,13 +177,14 @@ def main() -> None:
     ndvi, ndbi, mndwi = arrays["ndvi"], arrays["ndbi"], arrays["mndwi"]
     tex_std = arrays.get("nir_std", np.zeros_like(ndvi))
 
+    # 1. 按光谱指数 + 坡度粗筛三类候选像元（注意：这只是初筛提示，不直接当训练标签）
     raw_masks = {
         1: (ndvi < SPECS[1]["ndvi_max"]) & (ndbi > SPECS[1]["ndbi_min"]) & (mndwi < 0.0) & base,
         2: (ndvi >= SPECS[2]["ndvi_min"]) & (ndvi <= SPECS[2]["ndvi_max"])
            & (slope < SPECS[2]["slope_max"]) & base,
         3: (ndvi >= SPECS[3]["ndvi_min"]) & (slope >= SPECS[3]["slope_min"]) & base,
     }
-    # 互斥分配：城镇 > 林草 > 耕地，保证一个像元只属于一类
+    # 2. 互斥分配：城镇 > 林草 > 耕地，保证一个像元只属于一类
     assigned = np.zeros(shape_hw, dtype=bool)
     masks = {}
     for cls in (1, 3, 2):
@@ -191,6 +194,7 @@ def main() -> None:
     stats_arrays = {"ndvi": ndvi, "ndbi": ndbi, "mndwi": mndwi, "slope": slope, "tex_std": tex_std}
     frames = []
     for cls, spec in SPECS.items():
+        # 3. 3×3 形态学开运算去掉毛刺与细线，只保留连片核心斑块
         mask = ndimage.binary_opening(masks[cls], structure=np.ones((3, 3)))
         min_px = int(spec["area_min_ha"] / PIXEL_HA)
         polys = components(mask, min_px, transform)
@@ -206,6 +210,7 @@ def main() -> None:
             gdf[k] = v
         gdf = gdf.dropna(subset=["ndvi"]).reset_index(drop=True)
 
+        # 4. 为每类计算典型度打分：城镇优先高 NDBI 低 NDVI 且分大/中/小面积档；耕地优先平坦低纹理；林草优先高坡度粗糙纹理
         if cls == 1:
             gdf["score"] = (gdf.ndbi - gdf.ndvi) + 0.02 * np.log1p(gdf.area_ha)
             bins = [(3.0, 8.0), (8.0, 30.0), (30.0, 1e9)]
@@ -223,6 +228,7 @@ def main() -> None:
         sub["cand_id"] = [f"{YEAR}_{'u' if cls == 1 else ('a' if cls == 2 else 'f')}{i + 1:02d}"
                           for i in range(len(sub))]
         sub["township"] = ""
+        # 空间关联所在街镇，方便人工在 QGIS 复核时检查 9 个街镇分布是否均匀
         joined = gpd.sjoin(sub, towns[["name", "geometry"]], how="left", predicate="intersects")
         sub["township"] = joined[~joined.index.duplicated(keep="first")]["name"].to_numpy()
         frames.append(sub)
@@ -232,6 +238,7 @@ def main() -> None:
     allc = gpd.GeoDataFrame(
         __import__("pandas").concat(frames, ignore_index=True), geometry="geometry", crs=crs
     )
+    # 5. 全部打上 review=0 / label_source='candidate' 未审标记，必须经 QGIS 人工逐面核查修边后才可入正式样本库
     allc["review"] = 0
     allc["label_source"] = "candidate"
     cols = ["cand_id", "prop_class", "township", "area_ha", "ndvi", "ndbi", "mndwi",

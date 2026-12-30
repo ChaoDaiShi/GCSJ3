@@ -1,0 +1,40 @@
+{
+  "years": [
+    {
+      "year": 1992,
+      "scene": "LT05_L2SP_129039_19920816_20200914_02_T1",
+      "suhi_c": 4.253,
+      "urban_mean_c": 30.301,
+      "rural_mean_c": 26.047,
+      "urban_hot_fraction_1p5sd": 0.852,
+      "lst_raster": "outputs\\rasters\\lst_1992_30m.tif"
+    },
+    {
+      "year": 2002,
+      "scene": "LT05_L2SP_129039_20020711_20200905_02_T1",
+      "suhi_c": 4.198,
+      "urban_mean_c": 36.776,
+      "rural_mean_c": 32.579,
+      "urban_hot_fraction_1p5sd": 0.6923,
+      "lst_raster": "outputs\\rasters\\lst_2002_30m.tif"
+    },
+    {
+      "year": 2015,
+      "scene": "LC08_L2SP_129039_20150731_20200908_02_T1",
+      "suhi_c": 7.292,
+      "urban_mean_c": 45.3,
+      "rural_mean_c": 38.008,
+      "urban_hot_fraction_1p5sd": 0.7199,
+      "lst_raster": "outputs\\rasters\\lst_2015_30m.tif"
+    },
+    {
+      "year": 2021,
+      "scene": "LC08_L2SP_129039_20210731_20210804_02_T1",
+      "suhi_c": 5.932,
+      "urban_mean_c": 42.454,
+      "rural_mean_c": 36.522,
+      "urban_hot_fraction_1p5sd": 0.6787,
+      "lst_raster": "outputs\\rasters\\lst_2021_30m.tif"
+    }
+  ]
+}

@@ -28,12 +28,14 @@ const routes = [
   ['/transitions', '地类转移'], ['/drivers', '驱动因素'], ['/terrain', '地形与洪涝'],
   ['/landscape', '耕地与景观'], ['/policies', '政策叠加'], ['/results', '成果中心'],
 ]
-const readingOrder = [
+const hasMultiyear = computed(() => release.manifest?.resources.multiyear?.status === 'ready')
+const readingOrder = computed(() => [
   chapters[0], chapters[1], { id:'surface', name:'三维探索' }, chapters[2], chapters[3],
-  chapters[4], { id:'distribution', name:'联合分布' }, { id:'experiments', name:'方法矩阵' }, chapters[5], chapters[6],
-]
+  chapters[4], { id:'distribution', name:'联合分布' }, { id:'experiments', name:'方法矩阵' },
+  chapters[5], ...(hasMultiyear.value ? [chapters[6]] : []), chapters[7],
+])
 const links = computed(() => isAtlas.value
-  ? readingOrder.map(item => ({ ...item, to: '/#' + item.id }))
+  ? readingOrder.value.map(item => ({ ...item, to: '/#' + item.id }))
   : routes.map(([to, name]) => ({ id: to, name, to })))
 const primary = computed(()=>isAtlas.value ? links.value.filter(link=>!['intro','distribution','experiments','sources'].includes(link.id)) : links.value.slice(0,6))
 
@@ -58,7 +60,7 @@ function onScroll() {
   const height = document.documentElement.scrollHeight - window.innerHeight
   progress.value = height > 0 ? Math.min(1, Math.max(0, window.scrollY / height)) : 0
   if (!story.value) return
-  const current = readingOrder.filter(({ id }) =>
+  const current = readingOrder.value.filter(({ id }) =>
     (document.getElementById(id)?.getBoundingClientRect().top ?? Infinity) <= window.innerHeight * .34)
   const id = current.at(-1)?.id
   active.value = progress.value > .99 ? 'sources' : (id==='distribution'||id==='experiments') ? 'methods' : id || 'intro'

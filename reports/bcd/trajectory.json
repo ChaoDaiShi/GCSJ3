@@ -1,0 +1,548 @@
+{
+  "years": [
+    1992,
+    2002,
+    2015,
+    2021
+  ],
+  "method": "分类成果逐期统计；面积按 30 m 像元 0.0009 km² 计；重心与 SDE 为 UTM 公里坐标",
+  "district": [
+    {
+      "year": 1992,
+      "built_km2": 21.3381,
+      "centroid_x_km": 417.6959,
+      "centroid_y_km": 3410.0353,
+      "sde_major_km": 21.1959,
+      "sde_minor_km": 9.5442,
+      "sde_rotation_deg": 141.1,
+      "area_km2": 21.3381
+    },
+    {
+      "year": 2002,
+      "built_km2": 50.8815,
+      "centroid_x_km": 418.1021,
+      "centroid_y_km": 3406.7877,
+      "sde_major_km": 17.324,
+      "sde_minor_km": 9.6579,
+      "sde_rotation_deg": 143.33,
+      "area_km2": 50.8815
+    },
+    {
+      "year": 2015,
+      "built_km2": 70.2378,
+      "centroid_x_km": 416.3478,
+      "centroid_y_km": 3409.1255,
+      "sde_major_km": 22.1328,
+      "sde_minor_km": 10.5678,
+      "sde_rotation_deg": 151.66,
+      "area_km2": 70.2378
+    },
+    {
+      "year": 2021,
+      "built_km2": 111.231,
+      "centroid_x_km": 416.6405,
+      "centroid_y_km": 3409.2187,
+      "sde_major_km": 21.5393,
+      "sde_minor_km": 10.595,
+      "sde_rotation_deg": 150.73,
+      "area_km2": 111.231
+    }
+  ],
+  "intervals": [
+    {
+      "years": [
+        1992,
+        2002
+      ],
+      "gap_years": 10,
+      "stable_built_km2": 14.598,
+      "gain_km2": 36.3096,
+      "loss_km2": 6.7158,
+      "new_patches": 769,
+      "mean_new_patch_km2": 0.0472,
+      "largest_new_patch_km2": 13.6575,
+      "old_built_area_km2": 21.3138,
+      "expansion_intensity_pct_per_year": 17.0163,
+      "dynamic_degree_pct_per_year": 20.1637
+    },
+    {
+      "years": [
+        2002,
+        2015
+      ],
+      "gap_years": 13,
+      "stable_built_km2": 18.5112,
+      "gain_km2": 51.9534,
+      "loss_km2": 12.5082,
+      "new_patches": 1452,
+      "mean_new_patch_km2": 0.0358,
+      "largest_new_patch_km2": 4.7457,
+      "old_built_area_km2": 31.0194,
+      "expansion_intensity_pct_per_year": 7.8544,
+      "dynamic_degree_pct_per_year": 9.7454
+    },
+    {
+      "years": [
+        2015,
+        2021
+      ],
+      "gap_years": 6,
+      "stable_built_km2": 49.6818,
+      "gain_km2": 26.3889,
+      "loss_km2": 18.8316,
+      "new_patches": 2359,
+      "mean_new_patch_km2": 0.0112,
+      "largest_new_patch_km2": 1.1133,
+      "old_built_area_km2": 68.5134,
+      "expansion_intensity_pct_per_year": 6.2618,
+      "dynamic_degree_pct_per_year": 10.7303
+    }
+  ],
+  "trajectories": {
+    "legend": "每时段一位，从左到右依次对应相邻年份（1=该期末为建设用地）",
+    "codes": {
+      "000": 384007,
+      "001": 21634,
+      "010": 18261,
+      "011": 4765,
+      "100": 54186,
+      "101": 14388,
+      "110": 39268,
+      "111": 15748
+    }
+  },
+  "townships": [
+    {
+      "unit_id": "510114001000",
+      "name": "三河街道",
+      "series": [
+        {
+          "year": 1992,
+          "built_km2": 1.7262
+        },
+        {
+          "year": 2002,
+          "built_km2": 11.8953
+        },
+        {
+          "year": 2015,
+          "built_km2": 2.8836
+        },
+        {
+          "year": 2021,
+          "built_km2": 7.8039
+        }
+      ],
+      "growth": [
+        {
+          "years": [
+            1992,
+            2002
+          ],
+          "delta_km2": 10.1691,
+          "rate_pct_per_year": 58.9103
+        },
+        {
+          "years": [
+            2002,
+            2015
+          ],
+          "delta_km2": -9.0117,
+          "rate_pct_per_year": -5.8276
+        },
+        {
+          "years": [
+            2015,
+            2021
+          ],
+          "delta_km2": 4.9203,
+          "rate_pct_per_year": 28.4384
+        }
+      ]
+    },
+    {
+      "unit_id": "510114002000",
+      "name": "大丰街道",
+      "series": [
+        {
+          "year": 1992,
+          "built_km2": 0.7335
+        },
+        {
+          "year": 2002,
+          "built_km2": 4.68
+        },
+        {
+          "year": 2015,
+          "built_km2": 6.2982
+        },
+        {
+          "year": 2021,
+          "built_km2": 7.3611
+        }
+      ],
+      "growth": [
+        {
+          "years": [
+            1992,
+            2002
+          ],
+          "delta_km2": 3.9465,
+          "rate_pct_per_year": 53.8037
+        },
+        {
+          "years": [
+            2002,
+            2015
+          ],
+          "delta_km2": 1.6182,
+          "rate_pct_per_year": 2.6598
+        },
+        {
+          "years": [
+            2015,
+            2021
+          ],
+          "delta_km2": 1.0629,
+          "rate_pct_per_year": 2.8127
+        }
+      ]
+    },
+    {
+      "unit_id": "510114003000",
+      "name": "新都街道",
+      "series": [
+        {
+          "year": 1992,
+          "built_km2": 2.6055
+        },
+        {
+          "year": 2002,
+          "built_km2": 6.4386
+        },
+        {
+          "year": 2015,
+          "built_km2": 13.284
+        },
+        {
+          "year": 2021,
+          "built_km2": 22.2039
+        }
+      ],
+      "growth": [
+        {
+          "years": [
+            1992,
+            2002
+          ],
+          "delta_km2": 3.8331,
+          "rate_pct_per_year": 14.7116
+        },
+        {
+          "years": [
+            2002,
+            2015
+          ],
+          "delta_km2": 6.8454,
+          "rate_pct_per_year": 8.1783
+        },
+        {
+          "years": [
+            2015,
+            2021
+          ],
+          "delta_km2": 8.9199,
+          "rate_pct_per_year": 11.1913
+        }
+      ]
+    },
+    {
+      "unit_id": "510114005000",
+      "name": "新繁街道",
+      "series": [
+        {
+          "year": 1992,
+          "built_km2": 2.6406
+        },
+        {
+          "year": 2002,
+          "built_km2": 4.1886
+        },
+        {
+          "year": 2015,
+          "built_km2": 14.7213
+        },
+        {
+          "year": 2021,
+          "built_km2": 20.7891
+        }
+      ],
+      "growth": [
+        {
+          "years": [
+            1992,
+            2002
+          ],
+          "delta_km2": 1.548,
+          "rate_pct_per_year": 5.8623
+        },
+        {
+          "years": [
+            2002,
+            2015
+          ],
+          "delta_km2": 10.5327,
+          "rate_pct_per_year": 19.3432
+        },
+        {
+          "years": [
+            2015,
+            2021
+          ],
+          "delta_km2": 6.0678,
+          "rate_pct_per_year": 6.8696
+        }
+      ]
+    },
+    {
+      "unit_id": "510114006000",
+      "name": "石板滩街道",
+      "series": [
+        {
+          "year": 1992,
+          "built_km2": 2.8935
+        },
+        {
+          "year": 2002,
+          "built_km2": 9.9846
+        },
+        {
+          "year": 2015,
+          "built_km2": 10.2339
+        },
+        {
+          "year": 2021,
+          "built_km2": 16.5771
+        }
+      ],
+      "growth": [
+        {
+          "years": [
+            1992,
+            2002
+          ],
+          "delta_km2": 7.0911,
+          "rate_pct_per_year": 24.507
+        },
+        {
+          "years": [
+            2002,
+            2015
+          ],
+          "delta_km2": 0.2493,
+          "rate_pct_per_year": 0.1921
+        },
+        {
+          "years": [
+            2015,
+            2021
+          ],
+          "delta_km2": 6.3432,
+          "rate_pct_per_year": 10.3304
+        }
+      ]
+    },
+    {
+      "unit_id": "510114007000",
+      "name": "斑竹园街道",
+      "series": [
+        {
+          "year": 1992,
+          "built_km2": 1.2366
+        },
+        {
+          "year": 2002,
+          "built_km2": 1.4022
+        },
+        {
+          "year": 2015,
+          "built_km2": 8.8236
+        },
+        {
+          "year": 2021,
+          "built_km2": 12.447
+        }
+      ],
+      "growth": [
+        {
+          "years": [
+            1992,
+            2002
+          ],
+          "delta_km2": 0.1656,
+          "rate_pct_per_year": 1.3392
+        },
+        {
+          "years": [
+            2002,
+            2015
+          ],
+          "delta_km2": 7.4214,
+          "rate_pct_per_year": 40.7129
+        },
+        {
+          "years": [
+            2015,
+            2021
+          ],
+          "delta_km2": 3.6234,
+          "rate_pct_per_year": 6.8441
+        }
+      ]
+    },
+    {
+      "unit_id": "510114008000",
+      "name": "桂湖街道",
+      "series": [
+        {
+          "year": 1992,
+          "built_km2": 7.1937
+        },
+        {
+          "year": 2002,
+          "built_km2": 11.0025
+        },
+        {
+          "year": 2015,
+          "built_km2": 9.6147
+        },
+        {
+          "year": 2021,
+          "built_km2": 15.9723
+        }
+      ],
+      "growth": [
+        {
+          "years": [
+            1992,
+            2002
+          ],
+          "delta_km2": 3.8088,
+          "rate_pct_per_year": 5.2946
+        },
+        {
+          "years": [
+            2002,
+            2015
+          ],
+          "delta_km2": -1.3878,
+          "rate_pct_per_year": -0.9703
+        },
+        {
+          "years": [
+            2015,
+            2021
+          ],
+          "delta_km2": 6.3576,
+          "rate_pct_per_year": 11.0206
+        }
+      ]
+    },
+    {
+      "unit_id": "510114109000",
+      "name": "清流镇",
+      "series": [
+        {
+          "year": 1992,
+          "built_km2": 0.7371
+        },
+        {
+          "year": 2002,
+          "built_km2": 0.657
+        },
+        {
+          "year": 2015,
+          "built_km2": 0.7623
+        },
+        {
+          "year": 2021,
+          "built_km2": 2.5524
+        }
+      ],
+      "growth": [
+        {
+          "years": [
+            1992,
+            2002
+          ],
+          "delta_km2": -0.0801,
+          "rate_pct_per_year": -1.0867
+        },
+        {
+          "years": [
+            2002,
+            2015
+          ],
+          "delta_km2": 0.1053,
+          "rate_pct_per_year": 1.2329
+        },
+        {
+          "years": [
+            2015,
+            2021
+          ],
+          "delta_km2": 1.7901,
+          "rate_pct_per_year": 39.1381
+        }
+      ]
+    },
+    {
+      "unit_id": "510114116000",
+      "name": "军屯镇",
+      "series": [
+        {
+          "year": 1992,
+          "built_km2": 1.5714
+        },
+        {
+          "year": 2002,
+          "built_km2": 0.6327
+        },
+        {
+          "year": 2015,
+          "built_km2": 3.6162
+        },
+        {
+          "year": 2021,
+          "built_km2": 5.5242
+        }
+      ],
+      "growth": [
+        {
+          "years": [
+            1992,
+            2002
+          ],
+          "delta_km2": -0.9387,
+          "rate_pct_per_year": -5.9737
+        },
+        {
+          "years": [
+            2002,
+            2015
+          ],
+          "delta_km2": 2.9835,
+          "rate_pct_per_year": 36.2731
+        },
+        {
+          "years": [
+            2015,
+            2021
+          ],
+          "delta_km2": 1.908,
+          "rate_pct_per_year": 8.7938
+        }
+      ]
+    }
+  ]
+}

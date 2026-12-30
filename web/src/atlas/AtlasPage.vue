@@ -4,13 +4,14 @@ import { useRoute } from 'vue-router'
 import { RefreshCw } from '@lucide/vue'
 import { useReleaseStore } from '../stores/release'
 import { useReleaseData } from '../services/useReleaseData'
-import { routeChapters, type Area, type Atlas } from './data'
+import { routeChapters, type Area, type Atlas, type MultiYearData } from './data'
 import { useChapters } from './motion'
 import Observation from './Observation.vue'
 import AreaChange from './AreaChange.vue'
 import Towns from './Towns.vue'
 import Models from './Models.vue'
 import Accuracy from './Accuracy.vue'
+import MultiYear from './MultiYear.vue'
 import Sources from './Sources.vue'
 import SurfaceLab from './SurfaceLab.vue'
 
@@ -19,6 +20,7 @@ const route = useRoute()
 const release = useReleaseStore()
 const { data: atlas, error: atlasError } = useReleaseData<Atlas>('atlas')
 const { data: area, error: areaError } = useReleaseData<Area>('expansion')
+const { data: multiyear } = useReleaseData<MultiYearData>('multiyear')
 const problem = computed(() => atlasError.value || areaError.value)
 const root = ref<HTMLElement | null>(null)
 const year = ref(2021)
@@ -61,7 +63,8 @@ watch([root, target, settled, () => route.fullPath], async ([element, id, ready]
     <AreaChange :area="area" v-model:focus="focus"/>
     <Towns @settled="townsReady=true" v-model:focus="focus" :area="area"/>
     <Models v-model:year="year" :pixel="pixel" :palettes="atlas.palettes" :scenes="atlas.scenes" :experiment="atlas.experiments" :district="area.district" @settled="jointReady=true"/>
-    <Accuracy @settled="auditReady=true" v-model:year="year"/>
+    <Accuracy @settled="auditReady=true" v-model:year="year" :has-multiyear="!!multiyear"/>
+    <MultiYear v-if="multiyear" :data="multiyear"/>
     <Sources :atlas="atlas" :area="area" @settings="emit('settings')"/>
   </div>
   <div v-else class="atlas-state">

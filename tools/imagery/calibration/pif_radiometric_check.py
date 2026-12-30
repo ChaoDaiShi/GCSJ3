@@ -68,8 +68,10 @@ def cores(mask: np.ndarray, min_pixels: int = 40, erode: int = 2) -> np.ndarray:
 
 
 def sigma_clip_fit(x: np.ndarray, y: np.ndarray, rounds: int = 2, k: float = 2.0) -> dict:
+    """对两期伪不变点反射率做带 2σ 离群剔除的线性回归（SR_1992 = a + b·SR_2021），返回斜率、截距与 R²。"""
     m = np.isfinite(x) & np.isfinite(y)
     x, y = x[m], y[m]
+    # 迭代 2 轮：每轮先拟合直线，再把残差超过 2 倍标准差的异常变化点剔除后重拟合
     for _ in range(rounds):
         b, a = np.polyfit(x, y, 1)
         resid = y - (a + b * x)
@@ -79,6 +81,7 @@ def sigma_clip_fit(x: np.ndarray, y: np.ndarray, rounds: int = 2, k: float = 2.0
             break
         x, y = x[keep], y[keep]
     pred = a + b * x
+    # 计算决定系数 R² 与均方根误差 RMSE，用来判断线性校正到底靠不靠谱（实测仅 0.12-0.44，说明不可用）
     ss_res = float(((y - pred) ** 2).sum())
     ss_tot = float(((y - y.mean()) ** 2).sum())
     return {
@@ -108,19 +111,20 @@ def main() -> None:
 
     a92, a21 = lulc(1992), lulc(2021)
 
-    # 稳定地物：两期分类相同，且形态学处理后取斑块内部
-    built = cores((a92 == 1) & (a21 == 1) & valid, min_pixels=30, erode=1)
-    veg = cores((a92 == 3) & (a21 == 3) & valid, min_pixels=30, erode=1)
-    water = cores((a92 == 4) & (a21 == 4) & valid, min_pixels=8, erode=0)
+    # 1. 选取稳定地物内部像元作为伪不变点（PIF）：两期同类 + 开运算去毛刺 + 腐蚀剥离边界混合像元
+    built = cores((a92 == 1) & (a21 == 1) & valid, min_pixels=30, erode=1)   # 3,343 个稳定硬化核心像元
+    veg = cores((a92 == 3) & (a21 == 3) & valid, min_pixels=30, erode=1)     # 稳定植被单列，仅交叉核对不进主回归
+    water = cores((a92 == 4) & (a21 == 4) & valid, min_pixels=8, erode=0)    # 215 个稳定水体像元
     pif = built | water
     print(f"稳定硬化 {int(built.sum()):,}；稳定水体 {int(water.sum()):,}；PIF 合计 {int(pif.sum()):,}；"
           f"（稳定植被 {int(veg.sum()):,} 仅作交叉核对）")
 
+    # 2. 对 6 个反射率波段分别做 2σ 离群剔除线性回归，检验两期传感器线性映射关系
     fits = {}
     for b, name in enumerate(BANDS):
         fits[name] = sigma_clip_fit(sr21[b][pif], sr92[b][pif])
 
-    # 归一化：2021 → 1992 口径
+    # 3. 试算归一化：把回归系数强行套用到 2021 年全图（仅在内存里检验副作用，绝不覆盖磁盘影像）
     sr21n = np.empty_like(sr21)
     for b, name in enumerate(BANDS):
         f = fits[name]
@@ -129,6 +133,7 @@ def main() -> None:
     i21n = indices(sr21n)
 
     def stats_at(mask: np.ndarray) -> dict:
+        """对比归一化前后在各稳定组及全区的 NDVI/NDBI/MNDWI/BSI 偏差是否真的变小。"""
         out = {}
         for key in ("ndvi", "ndbi", "mndwi", "bsi"):
             a, b, c = i92[key][mask], i21[key][mask], i21n[key][mask]
@@ -146,7 +151,7 @@ def main() -> None:
               "vegetation": stats_at(veg), "district": stats_at(whole)}
     on_pif = stats_at(pif)
 
-    # NDVI 阈值敏感性：归一化前后，全区 NDVI≥0.66 的面积
+    # 4. 关键否决证据：看套用校正后全区高植被区（NDVI≥0.66）面积变化——实测从 195.3 km² 掉到归零，证明不可用
     def veg_area(arr: np.ndarray) -> float:
         ok = np.isfinite(arr) & valid
         return float((arr[ok] >= 0.66).sum() * 900 / 1e6)

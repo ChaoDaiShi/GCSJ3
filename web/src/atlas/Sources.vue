@@ -37,7 +37,7 @@ function preview() {
   <section id="sources" class="atlas-section assets">
     <div class="atlas-container">
       <div class="atlas-grid section-intro" data-reveal>
-        <div><span class="part">06 / Research plates</span><h2>把结论带回图上</h2></div>
+        <div><span class="part">07 / Research plates</span><h2>把结论带回图上</h2></div>
         <p class="prose">从两期卫星观测到九个街镇，再到分类误差。{{ plates.length }} 张科研图分别注明统计范围、单位和样本量，适合报告排版与答辩展示。</p>
       </div>
       <div class="atlas-grid plate-layout">

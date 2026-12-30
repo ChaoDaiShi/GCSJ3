@@ -57,6 +57,7 @@ def load_config() -> dict:
 
 def read_toa_pan(dst_transform: Affine, width: int, height: int, crs, scene: Path) -> np.ndarray:
     """读取 B8 全色波段并转为 TOA 反射率，重投影到 15 m 网格。"""
+    # 从 MTL 元数据解析 B8 反射率定标乘数/加数以及太阳高度角（用于太阳天顶角余弦校正）
     mtl = next(scene.glob("*_MTL.txt")).read_text(encoding="utf-8")
     mult = add = None
     sun_elev = None
@@ -70,6 +71,7 @@ def read_toa_pan(dst_transform: Affine, width: int, height: int, crs, scene: Pat
     if mult is None or add is None or sun_elev is None:
         raise ValueError("B8 定标系数或太阳高度角缺失")
 
+    # 双线性重投影 15 m 全色图，再换算为大气层顶表观反射率（TOA）
     src = next(scene.glob("*_B8.TIF"))
     dst = np.full((height, width), np.nan, dtype=np.float32)
     with rasterio.open(src) as ds:
@@ -106,9 +108,11 @@ def upsample(arr: np.ndarray, height: int, width: int) -> np.ndarray:
 
 def gs_pansharpen(sr: np.ndarray, valid: np.ndarray, pan15: np.ndarray, h15: int, w15: int) -> tuple[np.ndarray, dict]:
     """Gram-Schmidt 自适应融合：SR 30 m 做光谱底座，B8 注入 15 m 细节。"""
+    # 1. 先把 15 m 全色波段按 2×2 块均值降采样到 30 m，与 30 m 多光谱对齐
     pan30 = block_mean(pan15, 2)
     mask = (valid == 1) & np.isfinite(pan30) & np.min([np.isfinite(sr[b]) for b in range(sr.shape[0])], axis=0)
 
+    # 2. 隔 4 行隔 4 列抽样做多元线性回归，用 30 m 多光谱模拟合成一张低分辨率全色图 pan_sim
     sub = np.zeros_like(mask)
     sub[::4, ::4] = True
     fit = mask & sub
@@ -122,9 +126,11 @@ def gs_pansharpen(sr: np.ndarray, valid: np.ndarray, pan15: np.ndarray, h15: int
     pan_sim = np.full_like(pan30, np.nan, dtype=np.float32)
     pan_sim[mask] = coef[0] + sum(coef[i + 1] * sr[i][mask] for i in range(sr.shape[0]))
 
+    # 3. 提取 15 m 高频空间细节 delta = 真实 15 m 全色 − 放大的模拟全色
     pan_sim_15 = upsample(pan_sim, h15, w15)
     delta = pan15 - pan_sim_15
 
+    # 4. 按各波段与模拟全色的协方差/方差求自适应注入增益 gain（全色覆盖 RGB，对近红外增益可能为负，故仅展示用）
     var_pan = float(np.nanvar(pan_sim[mask]))
     sharp = np.empty((sr.shape[0], h15, w15), dtype=np.float32)
     gains = []
@@ -210,6 +216,7 @@ def write_stack(path: Path, stack: np.ndarray, transform, crs, order: list[str])
 
 def self_check(order: list[str], window: int) -> float:
     """用同一套公式重算 30 m 特征，与流水线产物比对，证明公式无漂移。"""
+    # 拿 30 m 原反射率用本脚本的 compute_features 重算一遍 NDVI，核对最大误差应为 0
     with rasterio.open(SR_30) as ds:
         sr = ds.read().astype(np.float32)
     with rasterio.open(VALID_30) as ds:

@@ -54,6 +54,86 @@ export interface Windows {
   records: { year: number; item: string; id: string; valid_pixels: number }[]
 }
 export type Plate = { id: string; label: string; note: string }
+export interface MultiYearPoint {
+  year: number
+  built_km2: number
+  centroid_east_km: number
+  centroid_north_km: number
+  sde_major_km: number
+  sde_minor_km: number
+}
+export interface MultiYearInterval {
+  from: number
+  to: number
+  gap_years: number
+  gain_km2: number
+  loss_km2: number
+  net_km2: number
+  expansion_intensity_pct_per_year: number
+  new_patches: number
+  largest_new_patch_km2: number
+}
+export interface MultiYearTownship {
+  unit_id: string
+  name: string
+  total_area_km2: number
+  built: Record<string, number>
+  net_km2: number
+  growth: { from: number; to: number; delta_km2: number }[]
+}
+export interface MultiYearLstYear {
+  year: number
+  suhi_c: number
+  urban_mean_c: number
+  rural_mean_c: number
+  urban_hot_fraction: number
+  scene_id: string
+}
+export interface MultiYearDetectorFactor {
+  key: string
+  q: number
+  p: number
+}
+export interface MultiYearDetectorInteraction {
+  first: string
+  second: string
+  q: number
+  type: string
+}
+export interface MultiYearDetectorPeriod {
+  from: number
+  to: number
+  n: number
+  factors: MultiYearDetectorFactor[]
+  interactions: MultiYearDetectorInteraction[]
+}
+export interface MultiYearData {
+  years: number[]
+  grid_m: number
+  district: {
+    series: MultiYearPoint[]
+    intervals: MultiYearInterval[]
+    elapsed_years: number
+    net_added_km2: number
+    annual_growth_pct: number
+  }
+  townships: MultiYearTownship[]
+  lst: {
+    years: MultiYearLstYear[]
+    note: string
+  }
+  detector: {
+    factors: { key: string; label: string }[]
+    periods: MultiYearDetectorPeriod[]
+    note: string
+  }
+  notes: {
+    quality: string[]
+    footnote: string
+  }
+  run_id?: string
+  source_note?: string
+}
 export type Atlas = { geo: Geography; scenes: Survey[]; experiments: Experiment; landsat: Windows; plates: Plate[]; palettes: Palette }
 export const figureUrl = (batch: string, filename: string) => resourceUrl('runs/' + batch + '/figures/' + filename)
 // 发布脚本在写入图集前校验每一列的面积闭合，缺测不按零处理。
@@ -72,12 +152,13 @@ export const chapters = [
   { id: 'towns', name: '街镇对比' },
   { id: 'methods', name: '算法对比' },
   { id: 'accuracy', name: '精度复核' },
+  { id: 'multiyear', name: '四期演变' },
   { id: 'sources', name: '数据与成果' },
 ]
 export const routeChapters: Record<string, string> = {
   overview: 'intro', map: 'geography', comparison: 'methods', accuracy: 'accuracy',
   impervious: 'experiments', workbench: 'towns', expansion: 'towns', transitions: 'change',
-  drivers: 'towns', results: 'sources',
+  drivers: 'towns', multiyear: 'multiyear', results: 'sources',
 }
 
 export function exportCsv(filename: string, rows: (string | number | null)[][]) {

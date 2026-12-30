@@ -18,13 +18,14 @@ REPO = Path(__file__).resolve().parents[3]
 OUT = REPO / "outputs"
 REPORTS = REPO / "reports"
 
-# 四类 -> 三类
+# 四类 -> 三类映射表：1 建设用地不变；2 耕地与 3 林草合并为 2 植被；4 水体改为 3
 MERGE = {1: 1, 2: 2, 3: 2, 4: 3}
 NAMES = {1: "城镇及建设用地", 2: "植被（耕地+林草）", 3: "水体"}
 COLORS = {1: (217, 95, 2, 255), 2: (107, 163, 85, 255), 3: (55, 126, 184, 255)}
 
 
 def merge_raster(year: int) -> Path:
+    """把四类最终分类栅格按 MERGE 映射重编码为三类，用于稳健性检验。"""
     src = OUT / "rasters" / f"lulc_{year}_final_30m.tif"
     dst = OUT / "rasters" / f"lulc_{year}_3class_30m.tif"
     with rasterio.open(src) as ds:
@@ -62,10 +63,12 @@ def area_table() -> pd.DataFrame:
 
 
 def change_table() -> pd.DataFrame:
+    """在两期共同有效像元上重算三类变化，核验合并耕地与林草后建设用地净增（89.94 vs 89.47 km²）是否稳健。"""
     with rasterio.open(OUT / "rasters" / "lulc_1992_3class_30m.tif") as ds:
         a92 = ds.read(1)
     with rasterio.open(OUT / "rasters" / "lulc_2021_3class_30m.tif") as ds:
         a21 = ds.read(1)
+    # 严格取两期均非 0 的共同有效区域，分别统计持续、新增、转出与净增
     valid = (a92 > 0) & (a21 > 0)
     rows = []
     for cid, name in NAMES.items():
