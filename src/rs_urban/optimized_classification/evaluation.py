@@ -1,14 +1,4 @@
-"""独立精度评价与质量判定模块 (C08)。
-
-依据 2026-11-10 优化分类并发开发计划 (C08 契约要求) 与 08-backend-api.md 接口规范：
-1. 计算冻结独立留出集 SHA-256 哈希 holdout_id（基于网格标识、样本版本和排序后的留出样本记录）；
-2. 逐模型按完全相同的留出点坐标从分类栅格提取预测地类，构建 4x4 混淆矩阵（行是真值 1..4，列是预测 1..4）；
-3. 计算总体精度 (OA)、期望一致性 (pe)、Kappa 系数与逐类别 Precision, Recall, F1, Support；
-4. 严格执行准入门槛核验：minimum_oa_exclusive = 0.75, target_oa_exclusive = 0.88。
-   仅对 "obia_stacking" 返回 meets_minimum 与 meets_target 布尔判定；对照模型 svm_6band 与 rf_indices 均为 None；
-   留出样本缺类时判定亦为 None（页面显示「评价不完整」）；
-5. 导出 evaluation.json、confusion_{model_id}.csv 与 metrics_{model_id}.csv，返回 evaluation.json 路径。
-"""
+"""按固定的人工留出位置衡量地类识别效果，保留逐类错分方向和样本规模。"""
 
 from __future__ import annotations
 
@@ -33,21 +23,11 @@ def compute_confusion_matrix(
     y_pred: list[int] | np.ndarray,
     class_order: tuple[int, ...] = CLASS_ORDER,
 ) -> list[list[int]]:
-    """构建 NxN 混淆矩阵（行代表真实地类，列代表模型预测地类）。
-
-    Args:
-        y_true: 真实地类标签序列。
-        y_pred: 预测地类标签序列。
-        class_order: 地类编码排列顺序，默认为 (1, 2, 3, 4)。
-
-    Returns:
-        list[list[int]]: NxN 混淆矩阵二维列表。
-    """
+    """按 class_order 建立方阵，行对应参考地类，列对应预测地类，仅累计两端都在编码表内的配对。"""
     n = len(class_order)
     class_to_idx = {c: i for i, c in enumerate(class_order)}
     matrix = [[0] * n for _ in range(n)]
 
-    # 仅把真实值和预测值均为 1–4 的配对计入四类矩阵。预测 0（缺测）会被排除。
     for t, p in zip(y_true, y_pred):
         t_int, p_int = int(t), int(p)
         if t_int in class_to_idx and p_int in class_to_idx:
@@ -57,16 +37,7 @@ def compute_confusion_matrix(
 
 
 def compute_oa(matrix: list[list[int]]) -> float:
-    """计算总体分类精度 (Overall Accuracy, OA)。
-
-    OA = 对角线像元之和 / 总样本数 N
-
-    Args:
-        matrix: 混淆矩阵二维列表。
-
-    Returns:
-        float: 总体精度，范围 [0.0, 1.0]。若无样本则返回 0.0。
-    """
+    """用对角线之和除以矩阵总数得到总体精度，空矩阵返回零。"""
     total = sum(sum(row) for row in matrix)
     if total == 0:
         return 0.0
@@ -75,16 +46,7 @@ def compute_oa(matrix: list[list[int]]) -> float:
 
 
 def compute_pe(matrix: list[list[int]]) -> float:
-    """计算随机偶然一致性概率期望 (pe)。
-
-    pe = sum(行和_i * 列和_i) / N^2
-
-    Args:
-        matrix: 混淆矩阵二维列表。
-
-    Returns:
-        float: 期望偶然一致率。若无样本则返回 0.0。
-    """
+    """用各类行和与列和的乘积之和除以样本数平方，估计边际分布下的期望一致率。"""
     N = sum(sum(row) for row in matrix)
     if N == 0:
         return 0.0
@@ -96,18 +58,7 @@ def compute_pe(matrix: list[list[int]]) -> float:
 
 
 def compute_kappa(matrix: list[list[int]]) -> float | None:
-    """计算 Kappa 一致性系数。
-
-    Kappa = (OA - pe) / (1 - pe)
-
-    若分母 (1 - pe) 等于 0 或总样本数 N 为 0，根据契约规范返回 None。
-
-    Args:
-        matrix: 混淆矩阵二维列表。
-
-    Returns:
-        float | None: Kappa 系数值或 None。
-    """
+    """计算超出期望一致率的比例。无样本或分母接近零时返回 None。"""
     N = sum(sum(row) for row in matrix)
     if N == 0:
         return None
@@ -123,27 +74,17 @@ def compute_class_metrics(
     matrix: list[list[int]],
     class_order: tuple[int, ...] = CLASS_ORDER,
 ) -> list[dict[str, Any]]:
-    """根据混淆矩阵计算各类别查准率 (Precision)、查全率 (Recall)、F1 分数与样本支持量 (Support)。
-
-    契约空值规则：
-    - 某类无真实样本 (support == 0) 时，recall 与 f1 记为 None，未定义的 precision 亦为 None；
-    - 某类有真实样本 (support > 0) 但模型无任何预测 (pred_count == 0) 时，precision 与 f1 记为 0.0，recall 记为 0.0。
-
-    Args:
-        matrix: 混淆矩阵二维列表。
-        class_order: 类别编码元组。
-
-    Returns:
-        list[dict[str, Any]]: 各类精度指标字典列表。
-    """
+    """从每类的列和、行和与对角线元素分别计算精确率、召回率、F1 和参考样本数。"""
     n = len(class_order)
     metrics: list[dict[str, Any]] = []
 
     for i, class_id in enumerate(class_order):
+        # 以建设用地为例，行和含全部参考建筑，列和含全部预测建筑，对角线才是正确识别数。
         support = sum(matrix[i][j] for j in range(n))
         pred_count = sum(matrix[j][i] for j in range(n))
         tp = matrix[i][i]
 
+        # 参考样本缺类时无法检验召回率；若有参考但从未预测为该类，则记为全部漏判。
         if support == 0:
             precision = None
             recall = None
@@ -178,24 +119,7 @@ def check_oa_thresholds(
     min_th: float = 0.75,
     target_th: float = 0.88,
 ) -> tuple[bool | None, bool | None]:
-    """严格检验总体分类精度是否满足准入门槛与优化目标。
-
-    规范要求：
-    - 对照模型 ("svm_6band", "rf_indices") 仅作消融对照，meets_minimum 与 meets_target 恒为 None；
-    - 优化模型 ("obia_stacking")：
-      - 若独立留出样本缺类（任一类 support == 0）或无样本，两判定为 None（评价不完整）；
-      - 否则 meets_minimum = bool(OA > 0.75)，meets_target = bool(OA > 0.88)（严格大于比较）。
-
-    Args:
-        oa: 总体分类精度。
-        model_id: 模型标识字符串。
-        matrix: 混淆矩阵。
-        min_th: 最低验收准入门槛，默认 0.75。
-        target_th: 优化分类目标门槛，默认 0.88。
-
-    Returns:
-        tuple[bool | None, bool | None]: (meets_minimum, meets_target)
-    """
+    """仅对参考类别齐全的最终对象方案检查 OA 下限与目标，其他情况返回两个空值。"""
     if model_id != "obia_stacking":
         return None, None
 
@@ -215,19 +139,7 @@ def compute_holdout_id(
     sample_version: str,
     samples: list[dict[str, Any]],
 ) -> str:
-    """基于网格规格、样本版本及排序后的留出样本记录生成独立留出集 SHA-256 唯一指纹。
-
-    确保同年同网格下的三个模型评价输入完全一致。
-
-    Args:
-        key: 网格规格标识。
-        sample_version: 样本版本字符串。
-        samples: 留出点记录列表，包含 sample_id, group_id, row, col, class_id 等字段。
-
-    Returns:
-        str: 64 位十六进制 SHA-256 哈希字符串。
-    """
-    # 先排序，再将样本身份、空间分组、像元位置和真实类别序列化，因此 CSV 的行顺序变化不改指纹。
+    """对网格、样本版本和留出内容计算指纹，判断两次评价能否逐点配对。"""
     sorted_samples = sorted(
         samples,
         key=lambda s: (str(s.get("sample_id", "")), int(s.get("row", 0)), int(s.get("col", 0))),
@@ -249,23 +161,11 @@ def evaluate_grid(
     holdout_csv: Path,
     out_dir: Path,
 ) -> Path:
-    """对单个网格规格执行独立精度评价与质量判定 (C08 阶段公共入口)。
-
-    Args:
-        ctx: 项目运行上下文。
-        key: 目标网格规格 (GridKey)。
-        maps: 该网格各模型的预测栅格路径映射字典 (如 {"svm_6band": p1, "rf_indices": p2, "obia_stacking": p3})。
-        holdout_csv: 独立留出点 CSV 文件路径。
-        out_dir: 评价产物输出目录路径 (如 reports/optimized_classification/{run_id}/{year}/{resolution_m}m/evaluation/)。
-
-    Returns:
-        Path: 输出的 evaluation.json 绝对路径。
-    """
+    """在一套网格的留出位置读取多幅分类图，保存逐模型混淆矩阵与逐类指标，返回评价文件路径。"""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     holdout_csv = Path(holdout_csv)
 
-    # 1. 读取独立留出验证样本表
     samples: list[dict[str, Any]] = []
     if holdout_csv.is_file():
         with open(holdout_csv, "r", encoding="utf-8") as f:
@@ -279,7 +179,6 @@ def evaluate_grid(
                     "class_id": int(row["class_id"]),
                 })
 
-    # 2. 获取样本版本与配置参数并计算 holdout_id
     sampling_cfg = ctx.config.get("sampling", {}) if isinstance(ctx.config, dict) else {}
     sample_version = sampling_cfg.get("sample_version", "v1")
     holdout_id = compute_holdout_id(key, sample_version, samples)
@@ -292,7 +191,6 @@ def evaluate_grid(
     min_oa_th = float(eval_cfg.get("minimum_oa_exclusive", 0.75))
     target_oa_th = float(eval_cfg.get("target_oa_exclusive", 0.88))
 
-    # 3. 规范模型遍历顺序（基线对照优先，OBIA 优化居后）
     model_order_prio = {"svm_6band": 1, "rf_indices": 2, "obia_stacking": 3}
     sorted_model_ids = sorted(maps.keys(), key=lambda m: model_order_prio.get(m, 99))
 
@@ -330,11 +228,6 @@ def evaluate_grid(
         )
 
         eval_item = {
-            # holdout_id 标识对照所用的留出集，sample_count 计样本行，group_count 计独立空间组。
-            # OA 的分母是矩阵内有效配对数，sample_count 是留出表行数，二者因缺测可能不同。
-            # kappa 调整按边际类频率得到的随机一致性。
-            # confusion_matrix 行是真值、列是预测。class_metrics 展开每类的 precision、recall、F1 和 support。
-            # meets_minimum / meets_target 为门槛判断。None 表示当前模型或数据未产生该判断。
             "year": key.year,
             "resolution_m": key.resolution_m,
             "model_id": model_id,
@@ -350,7 +243,6 @@ def evaluate_grid(
         }
         evaluations.append(eval_item)
 
-        # 4. 导出单独的混淆矩阵与逐类指标 CSV 文件
         conf_csv_path = out_dir / f"confusion_{model_id}.csv"
         with open(conf_csv_path, "w", encoding="utf-8", newline="") as f:
             writer = csv.writer(f)
@@ -374,7 +266,6 @@ def evaluate_grid(
                     "support": row_m["support"],
                 })
 
-    # 5. 导出符合 08-backend-api.md 规范的 evaluation.json
     eval_json_path = out_dir / "evaluation.json"
     evaluation_result = {
         "class_order": list(CLASS_ORDER),

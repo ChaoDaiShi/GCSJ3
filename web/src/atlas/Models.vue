@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useLandStore } from '../stores/land'
+import { landModelNames, dimensions, modelPrinciple } from '../services/modelInputs'
+import { useReleaseData } from '../services/useReleaseData'
+import AccuracyTable from '../components/AccuracyTable.vue'
 import { ArrowLeftRight, Download } from '@lucide/vue'
 import { fmt, pct, signed, exportCsv, type Experiment, type Town, type Survey } from './data'
 import StoryLink from './StoryLink.vue'
@@ -11,48 +14,72 @@ import type { Palette } from './surface'
 
 const props = defineProps<{ experiment: Experiment; district: Town; pixel?: {row:number;column:number}; scenes:Survey[]; palettes:Palette }>()
 const emit = defineEmits<{ settled: [] }>()
-const route = useRoute()
+const land = useLandStore()
+const { data: binaryData } = useReleaseData<{
+  metrics: { method:string; year:number; decision:string; fp:number; scored:number }[]
+  area: { experiment:string; classifiable_coverage_pct:number }[]
+}>('impervious')
+const binaryLabels: Record<string,string> = {
+  A_rf_spectral:'光谱 RF', B2_rf_context:'邻域 RF', C_xgboost_context:'XGBoost', D_rf_patch_context:'斑块等权 RF',
+  E_agreement:'三模型一致', F_extra_trees_context:'ExtraTrees', G_mlp_context:'神经网络', H_knn_context:'K 近邻', I_logistic_context:'逻辑回归',
+}
 const binary = ref(false)
 const year = defineModel<number>('year',{ required:true })
 const index = ref(year.value===1992 ? 0 : 1)
 watch(year, value => {
   if (grid.value.year!==value) setGrid(value===1992 ? 0 : 1)
 })
-const pair = ref([2,3])
-const algos = [
-  { name:'像元 SVM', kind:'6 个反射率波段', note:'用支持向量机划分每个像元的光谱特征，作为最精简的参照。' },
-  { name:'像元随机森林', kind:'13 维像元特征', note:'把六个反射率波段与七个光谱指数交给多棵决策树投票。' },
-  { name:'对象 Stacking', kind:'22 维地块特征', note:'SLIC 划分地块，随机森林、LightGBM 和 CatBoost 分别预测，再由逻辑回归融合。' },
-  { name:'Stacking + DenseCRF', kind:'对象集成与空间优化', note:'结合光谱相似度和邻近关系调整像元标签，减少零散错分，也可能抹去细小地物。' },
-]
-const grids = computed(() => props.experiment.grids)
+const activeRows = computed(() => land.accuracy!.evaluations.filter(r =>
+  r.year === props.experiment.grids[index.value].year && r.resolution_m === props.experiment.grids[index.value].meters))
+const algos = computed(() => activeRows.value.map(r => ({
+  id:r.model_id, name:landModelNames[r.model_id], kind:dimensions(r), note:modelPrinciple(r.model_id),
+})))
+// 按模型编号对齐不同网格。15 米只有 9 种对象模型，不改变两期分析的选择。
+const grids = computed(() => props.experiment.grids.map(g => {
+  const rows = land.accuracy!.evaluations.filter(r => r.year===g.year && r.resolution_m===g.meters)
+  return {...g, groups:rows[0].group_count, pixels:rows[0].sample_count, scores:algos.value.map(a => {
+    const v = rows.find(r => r.model_id === a.id)?.oa
+    return v == null ? null : v*100
+  })}
+}))
 const grid = computed(() => grids.value[index.value])
-const names = computed(() => algos.map((a,i) => ({ ...a, index:i, score:grid.value.scores[i] })).filter(row => row.score != null))
+const preview = ref([0,1])
+const pair = computed({
+  get: () => index.value===2 ? preview.value : land.ids.map(id => algos.value.findIndex(a => a.id === id)),
+  set: (v:number[]) => {
+    if (index.value===2) preview.value = v
+    else void land.selectPair(algos.value[v[0]].id,algos.value[v[1]].id)
+  },
+})
+const names = computed(() => algos.value.map((a,i) => ({ ...a, index:i, score:grid.value.scores[i] })))
 const winner = computed(() => [...names.value].sort((a,b) => b.score!-a.score!)[0])
 const diff = computed(() => grid.value.scores[pair.value[1]]! - grid.value.scores[pair.value[0]]!)
+const nets = computed(() => land.methods.map(m => m.expansion!.district.net_km2!))
 function setGrid(i:number) {
-  index.value = i
-  year.value = grid.value.year
-  if (pair.value.some(v => grid.value.scores[v] == null)) pair.value = [2,3]
+  index.value=i
+  year.value=grid.value.year
+  if (i===2) {
+    const candidates = [...land.ids, ...algos.value.map(a => a.id)]
+    preview.value = Array.from(new Set(candidates.map(id => algos.value.findIndex(a => a.id === id)).filter(n => n>=0))).slice(0,2)
+  }
 }
 function toggle(value:boolean) {
   binary.value = value
   if (value && index.value === 2) setGrid(1)
 }
-watch(() => route.fullPath, () => {
-  if (route.name === 'impervious') toggle(true)
-  if (route.name === 'comparison') toggle(false)
-}, { immediate:true })
 function choose(side:number, id:number) {
   const next = [...pair.value]
   if (next[1-side] === id) next[1-side] = next[side]
   next[side] = id
   pair.value = next
 }
-const focusMethod = ref(4)
-const weak = computed(() => props.experiment.weak.map(e => ({
-  ...e,
-  periods:e.counts.map(([errors,samples]) => ({ errors, samples, share:samples ? errors/samples : null })),
+const focusMethod = ref(0)
+const weak = computed(() => (binaryData.value?.area ?? []).map(e => ({
+  id:e.experiment, model:binaryLabels[e.experiment], coverage:e.classifiable_coverage_pct,
+  periods:[1992,2021].map(y => {
+    const m = binaryData.value!.metrics.find(r => r.method===e.experiment && r.year===y && r.decision==='published')!
+    return { errors:m.fp, samples:m.scored, share:m.scored ? m.fp/m.scored : null }
+  }),
 })))
 const focus = computed(() => weak.value[focusMethod.value])
 const period = computed(() => focus.value.periods[index.value])
@@ -73,8 +100,8 @@ function download() {
         return [e.model,v.errors,v.samples,v.share==null ? null : +(v.share*100).toFixed(2),e.coverage]
       })])
   } else {
-    exportCsv('同批留出_算法对比', [['年份','分辨率_m','空间组','像元数', ...algos.map(a => a.name + '_OA_%'),'最终建设用地F1'],
-      ...grids.value.map(g => [g.year,g.meters,g.groups,g.pixels,...g.scores,g.built_f1])])
+    exportCsv('同批留出_算法对比', [['年份','分辨率_m','空间组','像元数', ...algos.value.map(a => a.name + '_OA_%')],
+      ...grids.value.map(g => [g.year,g.meters,g.groups,g.pixels,...g.scores])])
   }
 }
 </script>
@@ -84,11 +111,11 @@ function download() {
     <div class="atlas-container atlas-grid method-hero">
       <div class="method-story" data-reveal>
         <span class="part">04 / Model comparison</span>
-        <h2>同一片土地，<br>两种估计相差 <em>{{ fmt(experiment.difference,3) }}</em> km²</h2>
-        <p class="prose">把 {{ fmt(district.comparable_area_km2) }} km² 可比区内的像元先合成地块，再结合相邻像元调整类别，得到另一套扩张估计。两套结果都基于 30 m 网格。要判断哪种方法更可靠，还得看同批留出样本。</p>
+        <h2>同一片土地，<br>两种估计相差 <em>{{ fmt(Math.abs(nets[1]-nets[0]),3) }}</em> km²</h2>
+        <p class="prose">在 {{ fmt(district.comparable_area_km2) }} km² 共同有效区内，对比 A、B 两种算法的建设用地净变化。切换下方方法，封面、街镇、专题和精度复核都会随 A 更新。</p>
         <div class="model-net">
-          <div><span>原交付 · 像元随机森林</span><b>{{ fmt(district.net_km2,3) }} <small>km²</small></b></div>
-          <div><span>对象集成 + DenseCRF</span><b>{{ fmt(experiment.new_net,3) }} <small>km²</small></b></div>
+          <div><span>A · {{ land.methods[0].model_name }}</span><b>{{ fmt(district.net_km2,3) }} <small>km²</small></b></div>
+          <div><span>B · {{ land.methods[1].model_name }}</span><b>{{ fmt(nets[1],3) }} <small>km²</small></b></div>
         </div>
       </div>
       <SceneStrip v-if="pixel" :pixel="pixel" :scenes="scenes"/>
@@ -113,9 +140,9 @@ function download() {
         <div class="oa-chart">
           <h3>同网格总体精度 <small>OA / %</small></h3>
           <p class="note">当前网格含 {{ grid.groups }} 个空间留出组，共 {{ fmt(grid.pixels,0) }} 个像元。<b>{{ winner.name }}</b> 的正确分类比例最高，为 <b>{{ fmt(winner.score) }}%</b>。</p>
-          <MethodChart :grids="grids" :index="index" :names="algos.map(a=>a.name)" :pair="pair" @choose="setGrid" @compare="pair=$event"/>
-          <p v-if="grid.meters===15" class="note warn">15 m 只供 2021 年单年对照。最终分类的耕地 F1 为 0，两种像元方案均未在该网格上评估。</p>
-          <p v-else class="note">这里使用同一轮实景实验的留出样本。原交付采用另一套样本，在下方单独复核。</p>
+          <MethodChart :grids="grids" :index="index" :names="algos.map(a=>a.name)" :ids="algos.map(a=>a.id)" :pair="pair" @choose="setGrid" @compare="pair=$event"/>
+          <p v-if="grid.meters===15" class="note warn">15 米仅提供 2021 年的 9 种对象模型。跨年专题继续使用两期 30 米结果。</p>
+          <p v-else class="note">同年各方法使用同一批空间留出样本。A 决定图志各章的统计，B 用于对照。</p>
         </div>
         <div class="pair-readout">
           <div class="bars-title"><h3>方法 A 与 B</h3><button class="flat-link" aria-label="交换对比方法" @click="pair=[pair[1],pair[0]]"><ArrowLeftRight :size="16"/>交换</button></div>
@@ -132,16 +159,16 @@ function download() {
             <span>{{ grid.year }} · {{ grid.meters }} m　总体精度 B − A</span>
             <strong :class="{ negative:diff<0 }">{{ signed(diff) }} <small>个百分点</small></strong>
           </div>
-          <p class="note">按表中两位小数的 OA 相减。{{ grid.year }} 年 {{ grid.meters }} m 最终方案的建设用地 F1 为 {{ fmt(grid.built_f1,3) }}。</p>
-          <p class="note" v-if="index===1 && pair.includes(2) && pair.includes(3)">2021 年 30 m 网格上，DenseCRF 改对了 2,416 个留出像元，也把 270 个原本正确的像元改错了。</p>
+          <p class="note">建设用地 F1　A {{ pct(activeRows[pair[0]].class_metrics[0].f1) }} · B {{ pct(activeRows[pair[1]].class_metrics[0].f1) }}。差值使用未取整的总体准确率计算。</p>
+          <RouterLink to="/comparison" class="flat-link">并排查看分类图、输入字段与错分原因 →</RouterLink>
         </div>
       </div>
 
-      <div v-else class="atlas-grid model-detail">
+      <div v-else-if="weak.length" class="atlas-grid model-detail">
         <div class="weak-chart">
           <h3>误报与覆盖范围如何权衡？</h3>
           <p class="note">前两列按各年训练区的空间四折验证结果，列出误报点占本方案可判点的比例。最后一列统计两期都可明确判类的面积占全区的比例。</p>
-          <table class="weak-matrix" aria-label="五种不透水面方案的误报与可判面积">
+          <table class="weak-matrix" aria-label="不透水面方案的误报与可判面积">
             <thead>
               <tr><th scope="col">方案</th>
                 <th v-for="(g,j) in grids.slice(0,2)" :key="g.year" scope="col" :class="{ focused:j===index }">{{ g.year }}<small>误报 / 可判</small></th>
@@ -171,11 +198,16 @@ function download() {
             <strong>{{ fmt(focus.coverage) }}<small>%</small></strong></div>
           <p class="note" v-if="focus.coverage < broadest.coverage">比可判范围最大的 {{ broadest.model }} 少 {{ fmt(broadest.coverage-focus.coverage) }} 个百分点。</p>
           <p class="note" v-else>该方案的两期可判面积占比最高。覆盖范围大，不代表分类更准确。</p>
-          <p v-if="focusMethod===4" class="note">光谱随机森林、邻域随机森林和邻域 XGBoost 都以至少 0.65 的分数判为同一类时，方案 E 才给出结果。</p>
+          <p v-if="focus.id==='E_agreement'" class="note">光谱随机森林、邻域随机森林和邻域 XGBoost 都以至少 0.65 的分数判为同一类时，方案 E 才给出结果。</p>
           <p class="note">这些点由已有地图共同标注。各方案可判点集合不同，不能直接比较误报个数，也不能将表中占比视作独立验证的误报率。</p>
         </aside>
       </div>
-      <StoryLink to="accuracy" :question="'回到 '+year+' 年原交付，错误主要发生在哪两类地物之间？'"/>
+      <details v-if="!binary" class="compare-panel classifier-page model-guide">
+        <summary>全部 {{ algos.length }} 种方案的精度、中文指标说明与计算过程</summary>
+        <AccuracyTable :rows="activeRows" :selected="pair.map(i => algos[i].id)" :focus="-1" :labels="['建设用地','耕地','林草植被','水体']" :metrics-csv="land.accuracy?.metrics_csv" />
+      </details>
+      <RouterLink v-else class="flat-link" to="/impervious">打开不透水面图层、共同可判点和误报检查 →</RouterLink>
+      <StoryLink to="accuracy" :question="'复核 '+year+' 年的分类结果，错误主要发生在哪两类地物之间？'"/>
     </div>
   </section>
 </template>
@@ -256,4 +288,9 @@ function download() {
   .weak-matrix small { font-size:10px; }
   .weak-matrix td > * { font-size:13px; }
 }
+.model-guide { margin-top:30px; padding:20px; }
+.model-guide summary { margin-bottom:12px; }
+.model-net > div { min-width:0; }
+.model-net b { font-size:clamp(22px,2.3vw,40px); }
+@media(min-width:1071px){ .oa-chart { grid-column:1/9; } .oa-chart + .pair-readout { grid-column:9/-1; } }
 </style>

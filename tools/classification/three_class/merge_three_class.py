@@ -1,9 +1,4 @@
-"""把四类分类结果按二级类合并为三类（耕地与林草并入「植被」），并重算面积、精度与变化。
-
-背景：1992 年 8 月单期影像上稻田与林木光谱重叠，二级类拆分不可靠；合并后结论可辩护。
-
-    python -X utf8 tools/classification/three_class/merge_three_class.py
-"""
+"""将四类地图中的耕地和林草归入植被，检查合并后面积与留出精度的变化。"""
 
 from __future__ import annotations
 
@@ -25,7 +20,7 @@ COLORS = {1: (217, 95, 2, 255), 2: (107, 163, 85, 255), 3: (55, 126, 184, 255)}
 
 
 def merge_raster(year: int) -> Path:
-    """把四类最终分类栅格按 MERGE 映射重编码为三类，用于稳健性检验。"""
+    """重编码既有分类图并写入三类颜色表，保留无数据区，无需重新拟合。"""
     src = OUT / "rasters" / f"lulc_{year}_final_30m.tif"
     dst = OUT / "rasters" / f"lulc_{year}_3class_30m.tif"
     with rasterio.open(src) as ds:
@@ -42,6 +37,7 @@ def merge_raster(year: int) -> Path:
 
 
 def area_table() -> pd.DataFrame:
+    """汇总两期建设用地、植被与水体的面积。"""
     rows = []
     for year in (1992, 2021):
         with rasterio.open(OUT / "rasters" / f"lulc_{year}_3class_30m.tif") as ds:
@@ -63,7 +59,7 @@ def area_table() -> pd.DataFrame:
 
 
 def change_table() -> pd.DataFrame:
-    """在两期共同有效像元上重算三类变化，核验合并耕地与林草后建设用地净增（89.94 vs 89.47 km²）是否稳健。"""
+    """把原有类别间转移归入三类口径，同属植被的内部变化计为保留。"""
     with rasterio.open(OUT / "rasters" / "lulc_1992_3class_30m.tif") as ds:
         a92 = ds.read(1)
     with rasterio.open(OUT / "rasters" / "lulc_2021_3class_30m.tif") as ds:
@@ -90,7 +86,7 @@ def change_table() -> pd.DataFrame:
 
 
 def merged_accuracy(year: int) -> dict:
-    """用同一套留出像元重算三类精度（仅作内部一致性参考）。"""
+    """将参考与预测同步改成三类，使用原有留出位置计算内部一致性指标。"""
     from sklearn.metrics import confusion_matrix, f1_score
     ho = pd.read_csv(REPO / "data" / "processed" / "samples" / str(year) / "holdout.csv")
     with rasterio.open(OUT / "rasters" / f"lulc_{year}_final_30m.tif") as ds:
@@ -115,6 +111,7 @@ def merged_accuracy(year: int) -> dict:
 
 
 def md_table(df: pd.DataFrame) -> str:
+    """把统计结果转换为可嵌入实验说明的表格。"""
     cols = list(df.columns)
     lines = ["| " + " | ".join(str(c) for c in cols) + " |",
              "| " + " | ".join("---" for _ in cols) + " |"]
@@ -124,6 +121,7 @@ def md_table(df: pd.DataFrame) -> str:
 
 
 def main() -> None:
+    """逐年生成合并图并汇总面积变化和分类精度。"""
     for y in (1992, 2021):
         p = merge_raster(y)
         print(f"三类栅格 -> {p.name}")

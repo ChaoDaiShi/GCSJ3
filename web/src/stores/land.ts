@@ -21,11 +21,14 @@ export const useLandStore = defineStore('land-analysis', () => {
     const other = String(route.query.compare || 'object_rf')
     return [first, other === first ? defaultLandModel === first ? 'object_rf' : defaultLandModel : other]
   })
+  function selectPair(model: string, compare: string) {
+    return router.replace({ hash: route.hash, query: { ...route.query, model, compare } })
+  }
   function choose(side: number, id: string) {
     const next = [...ids.value]
     if (next[1 - side] === id) next[1 - side] = next[side]
     next[side] = id
-    return router.replace({ query: { ...route.query, model: next[0], compare: next[1] } })
+    return selectPair(next[0], next[1])
   }
   const model = computed({ get: () => ids.value[0], set: (id: string) => { void choose(0, id) } })
   const current = computed(() => analysis.value?.models[model.value])
@@ -57,5 +60,5 @@ export const useLandStore = defineStore('land-analysis', () => {
       }]
     })
   })
-  return { year, accuracy, analysis, model, current, options, scores, ids, choose, methods, loading, error }
+  return { year, accuracy, analysis, model, current, options, scores, ids, choose, selectPair, methods, loading, error }
 })

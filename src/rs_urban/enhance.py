@@ -1,4 +1,4 @@
-"""Module B: spatial OOF stacking, frozen-holdout ablation and optional smoothing."""
+"""对照实验 B 在像元模型输出上选择性地平滑概率，区别于先构造对象特征的四分类流程。"""
 
 from __future__ import annotations
 
@@ -26,11 +26,13 @@ SPECTRAL = ["blue", "green", "red", "nir", "swir1", "swir2"]
 
 
 def digest(path: Path) -> str:
+    """读取文件计算摘要，供重复实验核实数据版本。"""
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def write_json(path: Path, value) -> None:
+    """生成 UTF-8 实验记录，要求所有数值都能用标准 JSON 表示。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n",
@@ -39,7 +41,7 @@ def write_json(path: Path, value) -> None:
 
 
 def grouped_folds(y, groups, folds: int, seed: int):
-    """Materialize folds before stacking; never use pixel-random CV."""
+    """先按空间组分折，再收集供单模型评估或融合训练使用的行索引。"""
     y, groups = np.asarray(y), np.asarray(groups)
     if folds < 2 or pd.isna(groups).any():
         raise ValueError("Spatial CV needs >=2 folds and nonmissing group_id.")
@@ -58,23 +60,20 @@ def grouped_folds(y, groups, folds: int, seed: int):
 
 
 def build_model(method: str, config: dict, settings: dict, splits):
-    # B 模块像元实验，与优化版超像素对象分类是两条路线。
-    # config 是项目配置，settings 是 bcd.toml 的分类设置，splits 是空间分组折索引。
+    """依据 method 选择随机森林、支持向量机或三模型融合，并为融合器绑定已划分的空间折。"""
     seed = int(config["random_seed"])
     rf_cfg = config["model"]
-    # 随机森林对照和 Stacking 的 RF 基模型共用这里的参数；各树独立学习后平均类别概率。
+    # 本实验的独立随机森林和融合基模型读取同一套基线参数。
     rf = RandomForestClassifier(
-        n_estimators=rf_cfg["n_estimators"],  # 森林的树数。
-        min_samples_leaf=rf_cfg["min_samples_leaf"],  # 一个叶节点至少保留多少训练样本。
-        max_features=rf_cfg["max_features"],  # 每次分裂时从多少个候选特征中选条件。
-        class_weight=rf_cfg["class_weight"],  # 训练时怎样按类别给样本加权。
-        n_jobs=rf_cfg["n_jobs"], random_state=seed,  # RF 并行任务数与随机种子。
+        n_estimators=rf_cfg["n_estimators"],
+        min_samples_leaf=rf_cfg["min_samples_leaf"],
+        max_features=rf_cfg["max_features"],
+        class_weight=rf_cfg["class_weight"],
+        n_jobs=rf_cfg["n_jobs"], random_state=seed,
     )
     if method == "rf":
         return rf
     if method == "svm":
-        # SVC decision values suffice for the baseline. Avoid its internal
-        # pixel-random probability calibration on spatially correlated samples.
         return make_pipeline(StandardScaler(), SVC(
             C=settings["svm_c"], gamma=settings["svm_gamma"], class_weight="balanced"
         ))
@@ -84,31 +83,25 @@ def build_model(method: str, config: dict, settings: dict, splits):
     from catboost import CatBoostClassifier
     estimators = [
         ("rf", rf),
-        # LightGBM 每次优先分裂最能降低损失的叶子；stack_trees 是提升轮数。
-        # learning_rate 是每轮修正幅度，num_leaves 是叶子上限，verbosity 控制日志。
-        # random_state 用于复现，n_jobs 控制并行。
         ("lgb", LGBMClassifier(
             n_estimators=settings["stack_trees"], learning_rate=0.05,
             num_leaves=31, random_state=seed, n_jobs=rf_cfg["n_jobs"], verbosity=-1,
         )),
-        # CatBoost 默认用对称树；iterations 是迭代次数，depth 是树深，learning_rate 是每轮修正幅度。
-        # random_seed 用于复现，verbose 控制进度输出，allow_writing_files 控制训练附属文件，
-        # thread_count 是线程数。此处学习率 0.05 与优化版的 0.06 不同。
         ("cat", CatBoostClassifier(
             iterations=settings["stack_trees"], depth=6, learning_rate=0.05,
             random_seed=seed, verbose=False, allow_writing_files=False,
             thread_count=rf_cfg["n_jobs"],
         )),
     ]
-    # 折外概率供逻辑回归学习各模型和类别的融合系数；整景预测时基模型使用全训练集拟合的版本。
     return StackingClassifier(
         estimators=estimators,
-        final_estimator=LogisticRegression(max_iter=2000, random_state=seed),  # 求解上限及传入的种子。
-        cv=splits, stack_method="predict_proba", n_jobs=1,  # 按空间组生成概率，外层串行。
+        final_estimator=LogisticRegression(max_iter=2000, random_state=seed),
+        cv=splits, stack_method="predict_proba", n_jobs=1,
     )
 
 
 def check_grid(first, second) -> None:
+    """核对投影、像元起点、尺度和行列数，确保可以直接逐格比较。"""
     if (first.crs, first.transform, first.shape) != (
         second.crs, second.transform, second.shape
     ):
@@ -118,7 +111,7 @@ def check_grid(first, second) -> None:
 def predict_map(model, features: Path, mask: Path, target: Path,
                 feature_names: list[str], classes: list[dict],
                 chunk_size: int, probabilities: Path | None = None) -> None:
-    """Select named bands, preserve invalid cells and persist class-ordered probabilities."""
+    """按训练列名定位波段，分块生成地类图，并在需要时按类别顺序输出概率。"""
     target.parent.mkdir(parents=True, exist_ok=True)
     with rasterio.open(features) as src, rasterio.open(mask) as valid_src:
         check_grid(src, valid_src)
@@ -148,7 +141,6 @@ def predict_map(model, features: Path, mask: Path, target: Path,
                         if prob_dst is None:
                             labels[valid] = model.predict(x).astype(np.uint8)
                         else:
-                            # RF and Stacking both choose the first maximum in classes_ order.
                             scores = model.predict_proba(x)
                             labels[valid] = codes[scores.argmax(axis=1)]
                             p[:, valid] = scores.T
@@ -163,7 +155,7 @@ def predict_map(model, features: Path, mask: Path, target: Path,
 
 def smooth_probabilities(probability, rgb, valid, *, objects=False, crf=False,
                          segments=5000, compactness=0.1, iterations=5):
-    """Whole-scene optional SLIC and DenseCRF; never fill masked cells."""
+    """对已预测的概率可选地做对象内平均和条件随机场推理，保持无效区域不参与更新。"""
     p = np.array(probability, dtype=np.float32, copy=True)
     valid = np.asarray(valid, dtype=bool)
     if not valid.any():
@@ -179,6 +171,7 @@ def smooth_probabilities(probability, rgb, valid, *, objects=False, crf=False,
             image, n_segments=segments, compactness=compactness,
             start_label=1, mask=valid, convert2lab=False, channel_axis=-1,
         )
+        # 本流程按对象平均已预测的概率；优化分类主流程在训练前先按对象平均特征。
         ids = objects_map[valid]
         counts = np.bincount(ids)
         for k in range(p.shape[0]):
@@ -188,10 +181,9 @@ def smooth_probabilities(probability, rgb, valid, *, objects=False, crf=False,
     if crf:
         import pydensecrf.densecrf as dcrf
         from pydensecrf.utils import unary_from_softmax
-        # DenseCRF2D treats missing cells as latent nodes. A general graph over
-        # observed cells keeps nodata holes from mediating pairwise messages.
         coords = np.asarray(np.nonzero(valid), dtype=np.float32)
         colors = (image[valid].T * 255).astype(np.float32)
+        # 仅在有效位置建立图节点，缺测区域不参与类别消息传播。
         engine = dcrf.DenseCRF(int(valid.sum()), p.shape[0])
         engine.setUnaryEnergy(unary_from_softmax(np.ascontiguousarray(p[:, valid])))
         engine.addPairwiseEnergy(np.ascontiguousarray(coords / 3), compat=3)
@@ -203,12 +195,11 @@ def smooth_probabilities(probability, rgb, valid, *, objects=False, crf=False,
 
 
 def evaluate_arrays(truth, prediction, codes) -> dict:
+    """按给定编码汇总正确与误分类数量，把无法给出类别的预测也计入评价。"""
     truth, prediction = np.asarray(truth), np.asarray(prediction)
     if not len(truth) or not np.isin(truth, codes).all():
         raise ValueError("Holdout must be nonempty and use configured classes.")
     covered = np.isin(prediction, codes)
-    # Nodata predictions remain errors in OA and F1, rather than disappearing
-    # from a 4x4 matrix. The fifth column explicitly records abstentions.
     matrix = np.column_stack((
         confusion_matrix(truth, prediction, labels=codes),
         [int(((truth == c) & ~covered).sum()) for c in codes],
@@ -235,6 +226,7 @@ def evaluate_arrays(truth, prediction, codes) -> dict:
 
 
 def classify_experiment(ctx: ProjectContext, year: int, method: str, settings: dict):
+    """固定年份与留出样本，训练选定方法，记录原始预测及可选空间调整后的指标。"""
     sample_dir = ctx.data / "processed" / "samples" / str(year)
     train_file, holdout_file = sample_dir / "train.csv", sample_dir / "holdout.csv"
     train, holdout = pd.read_csv(train_file), pd.read_csv(holdout_file)
@@ -250,16 +242,14 @@ def classify_experiment(ctx: ProjectContext, year: int, method: str, settings: d
     if set(train.class_id) != set(codes):
         raise ValueError("Training labels do not match the configured classes.")
     split_file = sample_dir / "split.json"
-    # Check the metadata is valid JSON and retain its actual byte fingerprint.
     json.loads(split_file.read_text(encoding="utf-8"))
     names = SPECTRAL if method == "svm" else ctx.config["features"]["order"]
     x, y = train[names].to_numpy(dtype=np.float32), train.class_id.to_numpy()
     if not np.isfinite(x).all():
         raise ValueError("Training features contain nonfinite values.")
+    # 单模型按折另算精度，集成模型则使用这些折训练概率融合器。
     folds = grouped_folds(y, train.group_id, settings["folds"], ctx.config["random_seed"])
     model = build_model(method, ctx.config, settings, folds)
-    # Baseline models also receive a spatial CV audit. A stacking model already
-    # uses these folds for its meta learner; don't nest a holdout-based search.
     cv_scores = []
     if method != "stacking":
         for a, b in folds:
@@ -329,7 +319,7 @@ def classify_experiment(ctx: ProjectContext, year: int, method: str, settings: d
 
 def stable_transfer_candidates(first, second, first_labels, second_labels, valid,
                                fraction=0.3):
-    """CVA shortlist only: no insertion into train.csv or the frozen holdout."""
+    """利用跨期光谱变化小的位置提出迁移候选，返回候选与变化幅度，不直接改动任何样本表。"""
     if not 0 < fraction <= 1:
         raise ValueError("CVA fraction must be in (0, 1].")
     first, second = np.asarray(first), np.asarray(second)
@@ -343,7 +333,6 @@ def stable_transfer_candidates(first, second, first_labels, second_labels, valid
     if valid.any():
         indexes = np.flatnonzero(valid)
         keep = max(1, int(np.floor(len(indexes) * fraction)))
-        # Stable sort breaks ties without admitting an entire uniform scene.
         selected = indexes[np.argsort(magnitude.ravel()[indexes], kind="stable")[:keep]]
         candidates.ravel()[selected] = True
     return candidates, magnitude

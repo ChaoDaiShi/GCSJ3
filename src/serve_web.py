@@ -18,6 +18,11 @@ ROOT = Path(__file__).resolve().parents[1]
 ANALYSIS = "/api/v1/analysis/"
 
 
+class DashboardServer(ThreadingHTTPServer):
+    # 多个页面同时请求脚本、字体和栅格时，Windows 默认的 5 个待接连接会溢出。
+    request_queue_size = 128
+
+
 def probe_pixel(path, column, row):
     """Read one registered pair, using unscaled display-independent data."""
     if not path.is_file():
@@ -153,11 +158,11 @@ def handler(public_api, database, frontend):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--api-root", type=Path, default=ROOT / "web/public/api/v1")
-    parser.add_argument("--database", type=Path, default=ROOT / ".cache/web-analysis")
-    parser.add_argument("--frontend", type=Path, default=ROOT / "web/dist")
+    parser.add_argument("--api-root", type=Path, default=ROOT / "outputs/atlas/unified/api/v1")
+    parser.add_argument("--database", type=Path, default=ROOT / "outputs/atlas/unified/database")
+    parser.add_argument("--frontend", type=Path, default=ROOT / "outputs/atlas/site")
     args = parser.parse_args()
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), handler(
+    server = DashboardServer(("127.0.0.1", args.port), handler(
         args.api_root.resolve(), args.database.resolve(), args.frontend.resolve(),
     ))
     print(f"Dashboard: http://127.0.0.1:{args.port}/", flush=True)

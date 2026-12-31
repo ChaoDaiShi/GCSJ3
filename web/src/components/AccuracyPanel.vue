@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { RefreshCw } from '@lucide/vue'
 import ChartFigure from './ChartFigure.vue'
+import PublicMatrix from './PublicMatrix.vue'
 import { accuracyDrift, accuracyMetrics, accuracyYears, errorFlow } from '../accuracyCharts'
 import { classColor, classMetrics, confusionOption, fmt, percent, predictedClasses, radarOption, shareOption, truthClasses } from '../chartOptions'
 import { accuracyComparable, difference } from '../services/comparison'
@@ -165,6 +166,7 @@ function metricDelta(metric: typeof accuracyMetrics[number]) {
           </table>
         </div>
       </details>
+      <PublicMatrix :model="selected.method.id" :year="year" />
     </template>
   </div>
   <p v-else-if="!loading && !error" class="workbench-empty">当前年份尚无已发布的精度评价。</p>

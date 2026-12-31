@@ -155,11 +155,6 @@ export const chapters = [
   { id: 'multiyear', name: '四期演变' },
   { id: 'sources', name: '数据与成果' },
 ]
-export const routeChapters: Record<string, string> = {
-  overview: 'intro', map: 'geography', comparison: 'methods', accuracy: 'accuracy',
-  impervious: 'experiments', workbench: 'towns', expansion: 'towns', transitions: 'change',
-  drivers: 'towns', multiyear: 'multiyear', results: 'sources',
-}
 
 export function exportCsv(filename: string, rows: (string | number | null)[][]) {
   const text = rows.map(row => row.map(value =>

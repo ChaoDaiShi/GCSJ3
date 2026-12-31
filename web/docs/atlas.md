@@ -1,15 +1,17 @@
 # 新都区建设用地变化图志
 
-研究期为 1992 至 2021 年。**建设用地从 20.94 km² 增至 110.42 km²，净增 89.47 km²。** 这是原交付报告在两期共同有效范围内的结果。图志重建卫星窗口、计算曲面并复核报告数据，沿用原有分类实验，未重新训练。
+首页默认选择 ExtraTrees 和对象随机森林。A 控制首页、街镇、地类转移、景观及精度复核，B 用于对照。面积是分类图统计，未作独立样本误差校正。下文的 89.47 km² 和五张组图保留原交付口径。卫星影像和 NDVI 曲面来自观测，不随模型改变。
+
+用 [方法矩阵](http://127.0.0.1:8765/#experiments) 对比 11 种方案。在 [空间专题](http://127.0.0.1:8765/#analysis) 切换模型后，点右上角目录进入完整分析工作台，仍使用相同的 A、B。15 米只有 2021 年，单独用于对照。
 
 ## 启动已有成果
 
 Windows 用户在仓库根目录执行 `./启动图志.ps1`，可在后台启动图志或复用已启动的服务。可用 `-PythonPrefix` 指定 Python 环境目录。输入资料及前端依赖齐全时，`./启动图志.ps1 -Rebuild` 会重新发布数据并构建前端。以下是手动启动方式。
 
-在仓库根目录打开 PowerShell，激活项目 Python 3.11 地理计算环境。若 `outputs/atlas/` 已有 `api/v1/manifest.json`、对应批次文件、`database/` 和 `site/`，直接运行即可。
+在仓库根目录打开 PowerShell，激活项目 Python 3.11 地理计算环境。若 `outputs/atlas/` 已有 `unified/api/v1/manifest.json`、对应批次文件、`unified/database/` 和 `site/`，直接运行即可。
 
 ```powershell
-python -B src/serve_web.py --api-root outputs/atlas/api/v1 --database outputs/atlas/database --frontend outputs/atlas/site
+python -B src/serve_web.py
 ```
 
 打开[图志首页](http://127.0.0.1:8765/)。服务只监听本机，保留运行窗口，按 Ctrl+C 停止。已有服务可直接访问。只修改前端时执行下文的 `build:atlas`，沿用同一数据批次。
@@ -19,7 +21,7 @@ python -B src/serve_web.py --api-root outputs/atlas/api/v1 --database outputs/at
 1. **先看同一地点。** 桌面滚动时，GSAP ScrollTrigger 将封面影像过渡到[卫星对照](http://127.0.0.1:8765/#geography)。拖动分隔线，切换植被指数（NDVI）、自然色和短波红外。点图或用方向键逐像元取样，查看两期六波段光谱。手机可直接滑动页面，系统开启减少动态效果时仍能操作图表。
 2. **从像元追到片区。** 在[光谱](http://127.0.0.1:8765/#probe)下选「把这个位置放到三维曲面上」。[空间曲面](http://127.0.0.1:8765/#surface)可切换 450、600、900 m 格网。默认高度为 1992 年平均 NDVI 减 2021 年平均 NDVI，正值表示下降。选「查格心光谱」可返回对应的中心像元，单像元读数与格网均值应分开解释。
 3. **拆开净增量。** [用地变化](http://127.0.0.1:8765/#change)的面积交集表示两期持续建设用地，另外两部分表示转出和转入。用土地流向和转移矩阵核对，再到[街镇对比](http://127.0.0.1:8765/#towns)切换净增量与年均强度。环形矩阵比较所选街镇的五项名次，三元图展示新增、持续、转出占三者总和的比例。勾选街镇后，后端重新汇总。
-4. **检查分类依据和误差。** [联合频数曲面](http://127.0.0.1:8765/#distribution)横、纵轴分别为同址像元两期 NDVI，峰高为该组合出现的次数。[方法矩阵](http://127.0.0.1:8765/#experiments)对角线给出总体精度（OA），其他格为列方法减行方法，单位为百分点。点交叉格比较两种方法。到[精度复核](http://127.0.0.1:8765/#accuracy)选参考类别，保留全部预测列，查看错分流向。
+4. **检查分类依据和误差。** [联合频数曲面](http://127.0.0.1:8765/#distribution)横、纵轴分别为同址像元两期 NDVI，峰高为该组合出现的次数。[方法矩阵](http://127.0.0.1:8765/#experiments)对角线给出总体精度（OA），其他格为列方法减行方法，单位为百分点。点交叉格比较两种方法。到[精度复核](http://127.0.0.1:8765/#accuracy)选择算法及参考类别，保留全部预测列，查看错分流向。
 5. **带走结果。** 两张曲面均可拖动旋转、点选、俯视、放大，用滑块移动剖面，立体视角下可剖切。按 Esc 退出放大。格网、街镇和混淆矩阵可分别导出 CSV。[数据与成果](http://127.0.0.1:8765/#sources)提供两期影像与分布、空间曲面、联合频数曲面、街镇变化、方法与混淆五张组图，可按需下载 PDF、SVG、PNG，以及统计 CSV、来源 JSON。
 
 ## 如何核对数字
@@ -43,7 +45,7 @@ python -B src/serve_web.py --api-root outputs/atlas/api/v1 --database outputs/at
 
 ### 1. 核对环境与输入
 
-- Python 依赖见 [environment.yml](../../environment.yml) 和 [requirements-lock.txt](../../requirements-lock.txt)。检查 GDAL、Rasterio、GeoPandas、NumPy、Matplotlib、Requests 可用，GDAL 支持 WebP。制图需中文字体与本地 `sci-figures`，默认目录为 `~/.codex/skills/sci-figures`，也可用环境变量 `SCI_FIGURES_HOME` 指向含 `scripts/sci_figures.py` 和 `scripts/journal_style.py` 的技能根目录。
+- Python 依赖见 [environment.yml](../../environment.yml) 和 [requirements-lock.txt](../../requirements-lock.txt)。检查 GDAL、Rasterio、GeoPandas、NumPy、Matplotlib、Requests 可用，GDAL 支持 WebP。制图使用项目 Python 环境的 Matplotlib，需有可用中文字体。
 - 使用 [configs/project.toml](../../configs/project.toml) 及根目录 `.env`。首次配置可复制 [.env.example](../../.env.example)。`RS_DATA_ROOT` 和 `RS_REPORT_ROOT` 默认指向 `data` 和 `reports`，进程环境变量优先。导入脚本单独使用 `--data`，发布脚本单独使用 `--out`，切换路径后须同步调整服务参数。
 - 核对 `reports/analysis/statistics.json` 及 1992、2021 各自的 `reports/data/preprocess_<年>.json`、`reports/accuracy/training_<年>.json` 和 `reports/accuracy/evaluation_<年>.json`。分类方法与不透水面对照还读取前述两份实验文档中的表格。
 - 前端使用 Node.js 和 npm，按 [web/package-lock.json](../package-lock.json) 安装依赖。测试用 Playwright Core 调用本机 Chrome 或 Edge，可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定浏览器可执行文件。
@@ -72,7 +74,9 @@ python -B tools/web/atlas_landsat.py --fetch
 
 ```powershell
 $env:MPLBACKEND = 'Agg'
+python -B tools/web/export_web_results.py --standalone-run outputs/standalone_classification/xindu-objects-v5 --impervious-run outputs/impervious/xindu-single-models-v4
 python -B tools/web/publish_atlas.py
+python -B tools/web/integrate_atlas.py
 npm.cmd --prefix web ci
 npm.cmd --prefix web run build:atlas
 ```
@@ -82,9 +86,11 @@ npm.cmd --prefix web run build:atlas
 | 位置 | 内容 |
 | --- | --- |
 | `outputs/atlas/site/` | Vue 前端构建结果 |
-| `outputs/atlas/api/v1/manifest.json` | 当前批次号 `run_id`、发布时间及资源路径 |
+| `outputs/atlas/api/v1/manifest.json` | 原图志批次号、发布时间及资源路径 |
 | `outputs/atlas/api/v1/runs/<run_id>/` | `atlas.json`、`expansion.json`、`method_comparison.json`，以及 `figures/` 下的影像、格网与组图 |
 | `outputs/atlas/database/` | 同批次 `.sqlite` 分析快照和 `.npy` 光谱数组，仅由后端读取 |
+
+统一发布位于 `outputs/atlas/unified/`，其中 `api/v1/manifest.json` 是唯一服务清单，`database/` 保存该批次的 11 模型统计快照和光谱数组。当前机器的图志原料已按校验结果放在 `outputs/atlas/inputs/`，启动脚本的 `-Rebuild` 会复用它和已导出的模型数据。
 
 ### 4. 检验交互与接口
 

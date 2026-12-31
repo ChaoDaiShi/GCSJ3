@@ -1,8 +1,4 @@
-"""新都区四类优化分类公共契约与核心数据结构定义模块。
-
-依据 2026-11-10 优化分类并发开发计划 (C00 契约冻结)，固定四类分类任务的类别编码、
-22 维统一特征列表、支持的网格分辨率键 (GridKey) 以及跨阶段交接的数据容器。
-"""
+"""约定四类编码、特征列序及样本、对象、模型之间传递的文件。"""
 
 from __future__ import annotations
 
@@ -15,22 +11,11 @@ from typing import Any, ClassVar
 
 @dataclass(frozen=True)
 class GridKey:
-    """网格规格标识符，唯一确定特定年份与地面分辨率的处理单元。
+    """用观测年与像元边长（米）标识一套分类网格。"""
 
-    根据契约规定，仅允许以下三种组合：
-    - (1992, 30): 1992 年 30 m 公共网格
-    - (2021, 30): 2021 年 30 m 公共网格
-    - (2021, 15): 2021 年 15 m 空间网格
+    year: int
+    resolution_m: int
 
-    Attributes:
-        year (int): 影像观测年份。
-        resolution_m (int): 像元地面分辨率（米）。
-    """
-
-    year: int  # 影像观测年份，不是数据发布年份。
-    resolution_m: int  # 该网格的像元边长，单位米。
-
-    # 类属性，所有实例共用；只允许两期 30 m 与 2021 年 15 m。
     SUPPORTED_KEYS: ClassVar[frozenset[tuple[int, int]]] = frozenset(
         {
             (1992, 30),
@@ -40,6 +25,7 @@ class GridKey:
     )
 
     def __post_init__(self) -> None:
+        """检查当前年与像元大小是否在实验设计中配对。"""
         if (self.year, self.resolution_m) not in self.SUPPORTED_KEYS:
             supported = sorted(self.SUPPORTED_KEYS)
             raise ValueError(
@@ -48,10 +34,12 @@ class GridKey:
             )
 
     def __iter__(self):
+        """允许调用方依次取出观测年和分辨率。"""
         yield self.year
         yield self.resolution_m
 
     def __eq__(self, other: Any) -> bool:
+        """只要两个分量都相同，网格键与对应元组就相等。"""
         if isinstance(other, GridKey):
             return self.year == other.year and self.resolution_m == other.resolution_m
         if isinstance(other, tuple) and len(other) == 2:
@@ -59,13 +47,14 @@ class GridKey:
         return False
 
     def __hash__(self) -> int:
+        """让相等的网格键和元组在字典中定位到同一项。"""
         return hash((self.year, self.resolution_m))
 
     def __repr__(self) -> str:
+        """显示两个具名分量，便于区分同年的不同分辨率。"""
         return f"GridKey(year={self.year}, resolution_m={self.resolution_m})"
 
 
-# 固定四分类类别顺序与中文标准名称
 CLASS_ORDER: tuple[int, ...] = (1, 2, 3, 4)
 
 CLASS_NAMES: dict[int, str] = {
@@ -75,59 +64,46 @@ CLASS_NAMES: dict[int, str] = {
     4: "水体",
 }
 
-# 优化分类 22 维统一特征模式定义
 FEATURE_SCHEMA_ID: str = "xindu_f22_v1"
 
 FEATURE_NAMES: tuple[str, ...] = (
-    # 1–6: 校准反射率波段 (6)
-    "blue",  # 蓝光反射率，参与裸土指数 BSI。
-    "green",  # 绿光反射率，也是 MNDWI 的输入。
-    "red",  # 红光反射率，与近红外配合衡量植被。
-    "nir",  # 近红外反射率，对植被敏感，也用于纹理计算。
-    "swir1",  # 短波红外 1 反射率，参与 MNDWI 和 NDBI。
-    "swir2",  # 短波红外 2 反射率，参与城市指数 UI。
-    # 7–13: 七种光谱指数 (7)
-    "ndvi",  # 归一化植被指数，比较近红外与红光。
-    "savi",  # 土壤调节植被指数，减少裸土背景的影响。
-    "mndwi",  # 改进归一化水体指数，比较绿光与短波红外 1。
-    "ndbi",  # 归一化建筑指数，比较短波红外 1 与近红外。
-    "ui",  # 城市指数，比较短波红外 2 与近红外。
-    "bsi",  # 裸土指数，使用短波红外 1、红光、近红外和蓝光。
-    "ibi",  # 基于指数的建筑指数，组合光谱比值以增强建设用地信号。
-    # 14–16: NIR 灰度共生矩阵 (GLCM) 纹理特征 (3)
-    "glcm_contrast",  # 相邻近红外像元灰度差异的强弱。
-    "glcm_variance",  # 局部共生矩阵的边缘灰度分布方差。
-    "glcm_entropy",  # 局部近红外灰度组合的复杂程度，使用以 2 为底的熵。
-    # 17–18: NIR 5x5 窗口空间统计特征 (2)
-    "nir_mean",  # 5×5 邻域内有效像元的近红外平均值。
-    "nir_std",  # 同一邻域内有效像元近红外反射率的总体标准差。
-    # 19–22: 地形与水文空间特征 (4)
-    "elevation_m",  # DEM 高程，单位米。
-    "slope_deg",  # 由 DEM 得到的坡度，单位度。
-    "twi",  # 地形湿度指数，描述地形导致的潜在汇水倾向。
-    "river_distance_m",  # 到最近河网线的平面距离，单位米。
+    "blue",
+    "green",
+    "red",
+    "nir",
+    "swir1",
+    "swir2",
+    "ndvi",
+    "savi",
+    "mndwi",
+    "ndbi",
+    "ui",
+    "bsi",
+    "ibi",
+    "glcm_contrast",
+    "glcm_variance",
+    "glcm_entropy",
+    "nir_mean",
+    "nir_std",
+    "elevation_m",
+    "slope_deg",
+    "twi",
+    "river_distance_m",
 )
 
 
 @dataclass
 class Inputs:
-    """阶段 C02（输入接入）输出的上游网格交接契约容器。
+    """同一网格上的特征栅格、有效范围、网格定义和特征来源记录。"""
 
-    Attributes:
-        key (GridKey): 网格年份与分辨率标识。
-        features (Path): 22 波段特征栅格 (GeoTIFF, Float32, NoData -9999)。
-        valid_mask (Path): 特征有效像元掩膜栅格 (GeoTIFF, Byte, 1=有效, 0=区内缺测, 255=区外)。
-        grid (Path): 标准网格规格元数据 JSON 路径。
-        metadata (Path): 特征生产参数与来源登记 features.json 路径。
-    """
-
-    key: GridKey  # 指定当前读取的年份和分辨率。
-    features: Path  # 按 FEATURE_NAMES 排列的 22 波段影像特征。
-    valid_mask: Path  # 1 有效，0 区内缺测，255 区外。
-    grid: Path  # 网格规格：投影、分辨率、范围、仿射参数和宽高。
-    metadata: Path  # 特征说明：编号、波段名、来源和计算参数。
+    key: GridKey
+    features: Path
+    valid_mask: Path
+    grid: Path
+    metadata: Path
 
     def __post_init__(self) -> None:
+        """将输入的二元组解析成网格键，并整理文件路径。"""
         if not isinstance(self.key, GridKey):
             if isinstance(self.key, tuple) and len(self.key) == 2:
                 self.key = GridKey(*self.key)
@@ -141,36 +117,29 @@ class Inputs:
 
 @dataclass
 class SampleFiles:
-    """阶段 C03（样本工程与迁移）向模型训练阶段交付的文件容器。
+    """训练阶段只传递带标签的训练行和用于排除留出区的空间掩膜。"""
 
-    Attributes:
-        train_csv (Path): 像元级训练样本表 (train_pixels.csv)。
-        holdout_mask (Path): 无类别留出验证地块掩膜 (holdout_mask.tif, 1=留出地块足迹, 0=其他)。
-    """
-
-    train_csv: Path  # 带地类和空间组的训练像元表。
-    holdout_mask: Path  # 留出地块的空间足迹，只用于排除相接对象，不含真值标签。
+    train_csv: Path
+    # 掩膜只传递留出位置，训练对象筛选不需要读取留出集的类别答案。
+    holdout_mask: Path
 
     def __post_init__(self) -> None:
+        """将样本表与留出范围转换为可直接读取的路径。"""
         self.train_csv = Path(self.train_csv)
         self.holdout_mask = Path(self.holdout_mask)
 
 
 @dataclass
 class ObjectFiles:
-    """阶段 C04（SLIC 分割与对象建模）输出的对象级数据容器。
+    """用对象编号关联分割图、全景特征行和可用于拟合的标注子集。"""
 
-    Attributes:
-        segments (Path): SLIC 分割对象栅格 (segments.tif, UInt32, 区外 0)。
-        features_csv (Path): 全区有效对象 22 维均值特征表 (object_features.csv)。
-        train_csv (Path): 筛选后用于 Stacking 训练的纯净对象特征表 (train_objects.csv)。
-    """
-
-    segments: Path  # 每个有效像元所属的 SLIC 对象编号，0 为背景。
-    features_csv: Path  # 供整景预测的对象均值，含训练对象和未标注对象。
-    train_csv: Path  # 已匹配训练真值与空间组、经过隔离筛选的对象表。
+    segments: Path
+    # 全景表用于制图，下一项训练表只包含能确定地类和空间组的对象。
+    features_csv: Path
+    train_csv: Path
 
     def __post_init__(self) -> None:
+        """把分割结果与两份对象表的位置统一为 Path。"""
         self.segments = Path(self.segments)
         self.features_csv = Path(self.features_csv)
         self.train_csv = Path(self.train_csv)
@@ -178,36 +147,21 @@ class ObjectFiles:
 
 @dataclass
 class StackingFiles:
-    """阶段 C06（Stacking 集成模型）输出的模型产物与概率栅格容器。
+    """保存两层分类器、训练条件和供空间推理使用的逐像元概率。"""
 
-    Attributes:
-        model (Path): 持久化的 Stacking 分类器模型文件 (model.joblib)。
-        metadata (Path): 模型参数、折信息及依赖版本登记 JSON (model.json)。
-        probabilities (Path): 4 波段四分类后验概率栅格 (probabilities.tif, Float32, NoData -9999)。
-    """
-
-    model: Path  # 序列化的基模型和元模型。
-    metadata: Path  # 训练参数、空间折信息和依赖版本。
-    probabilities: Path  # 按类别编码顺序记录每像元四类概率，供 DenseCRF 读取。
+    model: Path
+    metadata: Path
+    probabilities: Path
 
     def __post_init__(self) -> None:
+        """将三项训练产物的文件位置转换为 Path。"""
         self.model = Path(self.model)
         self.metadata = Path(self.metadata)
         self.probabilities = Path(self.probabilities)
 
 
 def load_optimized_config(path: Path | str | None = None) -> dict[str, Any]:
-    """加载并解析优化版土地覆盖分类配置文件 (optimized_classification.toml)。
-
-    Args:
-        path: 配置文件路径。若未显式指定，将自动在当前工作目录及项目预设路径查找。
-
-    Returns:
-        dict[str, Any]: 解析后的全局配置字典。
-
-    Raises:
-        FileNotFoundError: 当配置文件不存在时。
-    """
+    """读取指定的优化分类配置，省略位置时使用项目配置文件。"""
     if path is not None:
         config_path = Path(path)
     else:
@@ -225,11 +179,7 @@ def load_optimized_config(path: Path | str | None = None) -> dict[str, Any]:
 
 
 def probe_densecrf() -> dict[str, Any]:
-    """运行 4 节点、4 类的 DenseCRF 最小推断探针，用于环境核验与门槛诊断 (G0/G2)。
-
-    Returns:
-        dict[str, Any]: 包含执行状态、解释器、推断形状及校验布尔值的诊断字典。
-    """
+    """用小规模推理检查外部 CRF 扩展是否可用，返回探测结果供批次记录。"""
     probe_info: dict[str, Any] = {
         "executable": sys.executable,
         "python_version": sys.version,
@@ -250,19 +200,16 @@ def probe_densecrf() -> dict[str, Any]:
         n_classes = 4
         d = dcrf.DenseCRF(n_nodes, n_classes)
 
-        # 构造简单的一元能量项: -log(P)，shape: (n_classes, n_nodes)
         probs = np.full((n_classes, n_nodes), 0.25, dtype=np.float32)
         unary = -np.log(probs).astype(np.float32)
         d.setUnaryEnergy(np.ascontiguousarray(unary))
 
-        # 构造二维成对空间能量特征
         feats = np.array(
             [[0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]],
             dtype=np.float32,
         )
         d.addPairwiseEnergy(feats, compat=3.0)
 
-        # 运行 5 次迭代推断
         q = d.inference(5)
         q_arr = np.array(q).reshape((n_classes, n_nodes))
         col_sums = q_arr.sum(axis=0)

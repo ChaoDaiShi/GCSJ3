@@ -1,21 +1,4 @@
-"""样本空间分组、采样落点与 CVA 迁移模块 (C03)。
-
-依据 2026-11-10 优化分类并发开发计划 (C03 契约要求)：
-1. freeze_split(ctx: ProjectContext, run_id: str, seed: int = 42) -> Path:
-   - 从两期 labels.gpkg (图层 labels) 汇总唯一 group_id；
-   - 按空间组主类分层划分 ~70% train / ~30% holdout (seed=42)，确保每类在 holdout 中至少有 2 个可用组；
-   - 写入 reports/optimized_classification/{run_id}/samples/split.json。
-2. build_pixel_samples(ctx: ProjectContext, run_id: str, inputs: Inputs, split: Path) -> SampleFiles:
-   - 按像元中心点提取与 labels 几何相交的像元，过滤掉 valid_mask != 1 的像元；
-   - 输出 outputs/.../samples/train_pixels.csv (sample_id,group_id,row,col,class_id,origin,source_roi_id)；
-   - 输出 reports/.../holdout/holdout_pixels.csv (origin="manual")；
-   - 输出 outputs/.../samples/holdout_mask.tif (Byte 栅格，1=留出足迹，0=其他，绝不含类别字段)；
-   - 对 1992 年执行 CVA 迁移：在公共 RRN 栅格上计算 2021 训练候选像元六波段差值欧氏模长，以第 30 百分位为阈值。
-     当模长 <= 阈值且 1992 CLCD 映射类别 == 2021 类别时，转移至 1992 训练集 (origin="cva_transfer")；
-     同位置若有人工 1992 标注保留人工标注；
-   - 输出 reports/.../sampling.json；
-   - 返回 SampleFiles(train_csv, holdout_mask)。
-"""
+"""固定空间组的训练与留出归属，再将人工地块映射到各分辨率网格。"""
 
 from __future__ import annotations
 
@@ -42,26 +25,7 @@ from rs_urban.optimized_classification.contracts import (
 
 
 def freeze_split(ctx: ProjectContext, run_id: str, seed: int = 42) -> Path:
-    """汇总两期标注图层中的空间地块组，按每组主类分层划分训练集与独立留出集并冻结。
-
-    科学规则与契约：
-    1. 同一 group_id 跨年份必须归属于同一子集（绝对禁止跨期拆组）；
-    2. 按各组的主要类别（primary class）分层划分，训练集占比约为 70%，独立留出集约为 30%；
-    3. 严格核验：每个类别在留出集中必须至少包含 2 个可用地块组；
-    4. 产物持久化至 reports/optimized_classification/{run_id}/samples/split.json，全批次只生成一次。
-
-    Args:
-        ctx (ProjectContext): 项目运行上下文环境。
-        run_id (str): 当前批次运行标识。
-        seed (int, optional): 随机数种子，契约固定为 42。默认为 42。
-
-    Returns:
-        Path: 生成并持久化的 split.json 文件路径。
-
-    Raises:
-        FileNotFoundError: 当任一年份的 labels.gpkg 缺失时抛出。
-        ValueError: 当地块组数量不足以满足每类至少 2 个留出组时抛出。
-    """
+    """汇总两期标注，按组内主类分层划分空间组，保存可供不同网格复用的划分记录。"""
     samples_dir = ctx.data / "samples" / "optimized_classification"
     gpkgs = [
         samples_dir / "1992" / "labels.gpkg",
@@ -72,7 +36,6 @@ def freeze_split(ctx: ProjectContext, run_id: str, seed: int = 42) -> Path:
         if not p.is_file():
             raise FileNotFoundError(f"Labels GPKG not found: {p}")
 
-    # 读取两期 labels 图层并合并
     dfs: list[gpd.GeoDataFrame] = []
     for p in gpkgs:
         gdf = gpd.read_file(p, layer="labels")
@@ -80,7 +43,6 @@ def freeze_split(ctx: ProjectContext, run_id: str, seed: int = 42) -> Path:
 
     combined_gdf = gpd.GeoDataFrame(pd.concat(dfs, ignore_index=True), crs=dfs[0].crs)
 
-    # 统计每个 group_id 对应的主要类别 (primary class)
     group_classes: dict[str, list[int]] = {}
     for _, row in combined_gdf.iterrows():
         gid = str(row["group_id"])
@@ -89,13 +51,12 @@ def freeze_split(ctx: ProjectContext, run_id: str, seed: int = 42) -> Path:
 
     group_primary: dict[str, int] = {}
     for gid, c_list in group_classes.items():
-        # 取出现频次最高的类别；若平局取较小编码
+        # 每个空间组按出现次数最多的标注类别参与分层。
         counts = Counter(c_list)
         max_freq = max(counts.values())
         top_candidates = sorted([c for c, freq in counts.items() if freq == max_freq])
         group_primary[gid] = top_candidates[0]
 
-    # 读取配置参数
     sampling_cfg = ctx.config.get("sampling", {})
     train_frac = float(sampling_cfg.get("train_fraction", 0.70))
     holdout_frac = float(sampling_cfg.get("holdout_fraction", 0.30))
@@ -103,7 +64,6 @@ def freeze_split(ctx: ProjectContext, run_id: str, seed: int = 42) -> Path:
     sample_version = str(sampling_cfg.get("sample_version", "v1"))
     split_id = str(sampling_cfg.get("split_id", "spatial_stratified_v1"))
 
-    # 按类别分层划分地块组
     split_map: dict[str, str] = {}
     class_dist: dict[str, dict[str, int]] = {}
 
@@ -139,7 +99,6 @@ def freeze_split(ctx: ProjectContext, run_id: str, seed: int = 42) -> Path:
             "holdout_groups": len(holdout_g),
         }
 
-    # 构建并输出 split.json
     out_dir = ctx.reports / "optimized_classification" / run_id / "samples"
     out_dir.mkdir(parents=True, exist_ok=True)
     split_path = out_dir / "split.json"
@@ -169,8 +128,9 @@ def _extract_rois_pixels(
     year: int,
     res: int,
 ) -> tuple[dict[tuple[int, int], dict[str, Any]], dict[tuple[int, int], dict[str, Any]], np.ndarray]:
-    """按像元中心点提取落在标注多边形内的有效像元，区分为人工训练与独立留出像元，并生成留出足迹栅格。"""
+    """按像元中心与地块的关系提取有效标注，分别返回训练记录、留出记录和留出足迹。"""
     height, width = valid_mask.shape
+    # 整块留出足迹单独保存，供后续超像素筛选排除跨界对象。
     holdout_raster = np.zeros((height, width), dtype=np.uint8)
 
     manual_train_dict: dict[tuple[int, int], dict[str, Any]] = {}
@@ -186,7 +146,6 @@ def _extract_rois_pixels(
         class_id = int(row["class_id"])
         split_assignment = split_map.get(group_id, "train")
 
-        # 局部窗口加速几何遮罩计算
         bounds = geom.bounds
         win = rasterio.windows.from_bounds(*bounds, transform=transform).round_offsets().round_lengths()
         r_start = max(0, int(win.row_off))
@@ -200,7 +159,6 @@ def _extract_rois_pixels(
         sub_win = rasterio.windows.Window(c_start, r_start, c_stop - c_start, r_stop - r_start)
         sub_transform = rasterio.windows.transform(sub_win, transform)
 
-        # all_touched=False 保证仅提取像元中心点落在多边形内部的像元
         geom_mask = rasterio.features.geometry_mask(
             [geom],
             out_shape=(int(sub_win.height), int(sub_win.width)),
@@ -228,13 +186,10 @@ def _extract_rois_pixels(
             }
 
             if split_assignment == "holdout":
-                # 记录留出地块足迹（不考虑有效性掩膜，足迹用于超像素过滤）
                 holdout_raster[r, c] = 1
-                # 仅有效像元进入可评价的留出集
                 if valid_mask[r, c] == 1:
                     manual_holdout_dict[coord] = sample_item
             else:
-                # 仅有效像元进入训练集
                 if valid_mask[r, c] == 1:
                     manual_train_dict[coord] = sample_item
 
@@ -247,33 +202,11 @@ def build_pixel_samples(
     inputs: Inputs,
     split: Path,
 ) -> SampleFiles:
-    """构建像元级训练表、独立留出表、留出足迹掩膜并执行 1992 年 CVA 变化矢量迁移。
-
-    执行步骤：
-    1. 读取冻结的 split.json；
-    2. 基于当前 Inputs 的 valid_mask 和该年份 labels.gpkg 提取像元；
-    3. 过滤 valid_mask != 1 的像元（无效像元绝不进入训练或评价）；
-    4. 若为 1992 年，读取 common/ 下两期 6 波段 RRN 与 valid_rrn，以及 reference/ 下 1992 CLCD；
-       在 2021 训练组像元上计算六波段差值欧氏模长，求取第 30 百分位阈值；
-       将模长 <= 阈值且 1992 CLCD 映射类别 == 2021 标注类别的像元迁移至 1992 训练集 (origin="cva_transfer")；
-       若同位置已有人工 1992 标注，保留人工标注；
-    5. 输出 train_pixels.csv、holdout_pixels.csv、holdout_mask.tif 及 sampling.json；
-    6. 向模型侧交付 SampleFiles(train_csv, holdout_mask)，绝对不泄露独立留出标签。
-
-    Args:
-        ctx (ProjectContext): 项目运行上下文。
-        run_id (str): 批次运行标识。
-        inputs (Inputs): 经 C02 严格校验通过的网格输入数据。
-        split (Path): freeze_split 生成的划分元数据 split.json 路径。
-
-    Returns:
-        SampleFiles: 面向模型训练的像元训练样本表与留出足迹掩膜。
-    """
+    """依据冻结分组写入像元表与掩膜，单独记录人工标签和可选变化向量迁移标签的数量。"""
     key = inputs.key
     year = key.year
     res = key.resolution_m
 
-    # 1. 读取 split.json
     if not Path(split).is_file():
         raise FileNotFoundError(f"Split file not found: {split}")
 
@@ -281,7 +214,6 @@ def build_pixel_samples(
         split_data: dict[str, Any] = json.load(f)
     split_map: dict[str, str] = split_data.get("groups", {})
 
-    # 2. 准备输出目录
     out_samples_dir = ctx.outputs / "optimized_classification" / run_id / str(year) / f"{res}m" / "samples"
     report_grid_dir = ctx.reports / "optimized_classification" / run_id / str(year) / f"{res}m"
     holdout_report_dir = report_grid_dir / "holdout"
@@ -294,14 +226,12 @@ def build_pixel_samples(
     holdout_csv_path = holdout_report_dir / "holdout_pixels.csv"
     sampling_json_path = report_grid_dir / "sampling.json"
 
-    # 3. 读取当前规格的 valid_mask 与仿射变换
     with rasterio.open(inputs.valid_mask) as src_v:
         valid_mask = src_v.read(1)
         transform = src_v.transform
         crs = src_v.crs
         height, width = src_v.shape
 
-    # 4. 读取本年份 labels.gpkg
     labels_path = ctx.data / "samples" / "optimized_classification" / str(year) / "labels.gpkg"
     if not labels_path.is_file():
         raise FileNotFoundError(f"Labels file not found: {labels_path}")
@@ -310,7 +240,6 @@ def build_pixel_samples(
     if labels_gdf.crs != crs:
         labels_gdf = labels_gdf.to_crs(crs)
 
-    # 提取人工标注像元
     manual_train_dict, manual_holdout_dict, holdout_raster = _extract_rois_pixels(
         labels_gdf=labels_gdf,
         valid_mask=valid_mask,
@@ -320,7 +249,6 @@ def build_pixel_samples(
         res=res,
     )
 
-    # 5. 写入 holdout_mask.tif (Byte 栅格，1=留出足迹，0=其他，绝不含类别字段)
     with rasterio.open(
         holdout_mask_path,
         "w",
@@ -335,7 +263,6 @@ def build_pixel_samples(
     ) as dst_hm:
         dst_hm.write(holdout_raster, 1)
 
-    # 6. 处理 CVA 变化矢量迁移 (仅在 1992 年执行)
     cva_stats: dict[str, Any] = {"enabled": False}
     cva_transferred_dict: dict[tuple[int, int], dict[str, Any]] = {}
 
@@ -353,8 +280,8 @@ def build_pixel_samples(
                 raise FileNotFoundError(f"CVA prerequisite file not found: {p}")
 
         with rasterio.open(rrn_92_path) as s92, rasterio.open(rrn_21_path) as s21:
-            arr_92 = s92.read()  # (6, H, W)
-            arr_21 = s21.read()  # (6, H, W)
+            arr_92 = s92.read()
+            arr_21 = s21.read()
             rrn_tf = s92.transform
 
         with rasterio.open(valid_rrn_path) as sv:
@@ -367,18 +294,16 @@ def build_pixel_samples(
             clcd_map_info: dict[str, Any] = json.load(f)
         class_map: dict[str, Any] = clcd_map_info.get("class_map", {})
 
-        # 读取 2021 标注
         labels_2021_path = ctx.data / "samples" / "optimized_classification" / "2021" / "labels.gpkg"
         gdf_2021 = gpd.read_file(labels_2021_path, layer="labels")
         if gdf_2021.crs != crs:
             gdf_2021 = gdf_2021.to_crs(crs)
 
-        # 仅从 2021 年训练组中提取候选像元
         cva_candidates: list[dict[str, Any]] = []
         for _, row in gdf_2021.iterrows():
             gid = str(row["group_id"])
             if split_map.get(gid) != "train":
-                continue  # 留出组严格排除在 CVA 候选之外
+                continue
 
             roi_id_21 = str(row["roi_id"])
             cid_21 = int(row["class_id"])
@@ -411,7 +336,6 @@ def build_pixel_samples(
                 c = c0 + lc
                 if not (0 <= r < height and 0 <= c < width):
                     continue
-                # 必须在 RRN 有效掩膜和 1992 特征掩膜上均有效
                 if valid_rrn[r, c] == 1 and valid_mask[r, c] == 1:
                     diff = arr_21[:, r, c] - arr_92[:, r, c]
                     delta = float(np.sqrt(np.sum(diff ** 2)))
@@ -424,7 +348,6 @@ def build_pixel_samples(
                         "delta": delta,
                     })
 
-        # 计算第 30 百分位阈值 (线性插值)
         percentile_val = float(ctx.config.get("cva", {}).get("percentile", 30.0))
         if cva_candidates:
             all_deltas = [cand["delta"] for cand in cva_candidates]
@@ -452,11 +375,10 @@ def build_pixel_samples(
 
             if is_delta_ok and is_clcd_ok:
                 coord = (r, c)
-                # 冲突判定：若属于 1992 留出组，绝不能进入训练集
+                # 迁移候选不得覆盖人工留出位置，否则同一地点会同时参与训练和评价。
                 if coord in manual_holdout_dict:
                     conflicts_holdout_excluded += 1
                 elif coord in manual_train_dict:
-                    # 同位置已有人工 1992 标注，保留人工标注
                     conflicts_manual_kept += 1
                 else:
                     transferred_count += 1
@@ -487,18 +409,12 @@ def build_pixel_samples(
             "conflicts_holdout_excluded": conflicts_holdout_excluded,
         }
 
-    # 7. 合并训练集（人工训练标注 + CVA 迁移标注）
     train_pixels_list: list[dict[str, Any]] = list(manual_train_dict.values()) + list(cva_transferred_dict.values())
-    # 按照 row, col 排序保证输出文件严格确定
     train_pixels_list.sort(key=lambda x: (x["row"], x["col"]))
 
     holdout_pixels_list: list[dict[str, Any]] = list(manual_holdout_dict.values())
     holdout_pixels_list.sort(key=lambda x: (x["row"], x["col"]))
 
-    # 8. 导出 train_pixels.csv 与 holdout_pixels.csv
-    # sample_id 唯一定位本期本分辨率的像元样本，row/col 是从 0 开始的栅格行列索引。
-    # group_id 标识用于训练与验证隔离的空间组，class_id 是真实类别编码。
-    # origin 区分人工标注与可选迁移样本，source_roi_id 指向对应的原始标注多边形。
     csv_fields = ["sample_id", "group_id", "row", "col", "class_id", "origin", "source_roi_id"]
 
     with open(train_csv_path, "w", encoding="utf-8", newline="") as f:
@@ -511,7 +427,6 @@ def build_pixel_samples(
         writer.writeheader()
         writer.writerows(holdout_pixels_list)
 
-    # 9. 导出 sampling.json 审计报告
     class_summary: dict[str, dict[str, int]] = {}
     for c in CLASS_ORDER:
         tr_c = [x for x in train_pixels_list if x["class_id"] == c]

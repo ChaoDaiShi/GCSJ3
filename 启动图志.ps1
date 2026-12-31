@@ -9,9 +9,10 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $atlas = Join-Path $root 'outputs\atlas'
 $url = "http://127.0.0.1:$Port/"
-$manifestPath = Join-Path $atlas 'api\v1\manifest.json'
+$manifestPath = Join-Path $atlas 'unified\api\v1\manifest.json'
 if (-not $PythonPrefix) {
-    if ($env:CONDA_PREFIX) { $PythonPrefix = $env:CONDA_PREFIX }
+    if (Test-Path -LiteralPath (Join-Path $root '.venv\python.exe')) { $PythonPrefix = Join-Path $root '.venv' }
+    elseif ($env:CONDA_PREFIX) { $PythonPrefix = $env:CONDA_PREFIX }
     elseif (Test-Path -LiteralPath 'D:\rs-tools\envs\rs-city\python.exe') { $PythonPrefix = 'D:\rs-tools\envs\rs-city' }
     else { $PythonPrefix = Split-Path -Parent (Get-Command python.exe).Source }
 }
@@ -20,9 +21,20 @@ $oldPath = $env:PATH
 Push-Location -LiteralPath $root
 try {
     $env:PATH = "$PythonPrefix;$PythonPrefix\Library\bin;$PythonPrefix\Scripts;$env:PATH"
+    $env:PYTHONNOUSERSITE = '1'
+    $env:PYTHONPATH = Join-Path $root 'src'
+    $env:PYTHONUTF8 = '1'
+    $env:PYTHONUNBUFFERED = '1'
+    $env:GDAL_DATA = Join-Path $PythonPrefix 'Library\share\gdal'
+    $env:PROJ_DATA = Join-Path $PythonPrefix 'Library\share\proj'
     if ($Rebuild) {
+        if (Test-Path (Join-Path $atlas 'inputs\catalog\atlas_sources.csv')) {
+            $env:RS_DATA_ROOT = Join-Path $atlas 'inputs'
+        }
         & $python -B tools/web/publish_atlas.py
         if ($LASTEXITCODE -ne 0) { throw '图志数据发布失败，请核对 web/docs/atlas.md 的输入清单。' }
+        & $python -B tools/web/integrate_atlas.py
+        if ($LASTEXITCODE -ne 0) { throw '合并图志和多模型成果失败。' }
         & npm.cmd --prefix web run build:atlas
         if ($LASTEXITCODE -ne 0) { throw '前端构建失败。' }
     }
@@ -34,8 +46,7 @@ try {
     $listener = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
         Where-Object { $_.Port -eq $Port -and $_.Address.ToString() -in '127.0.0.1','0.0.0.0' }
     if (-not $listener) {
-        $argsList = @('-B','src/serve_web.py','--port',$Port,'--api-root','outputs/atlas/api/v1',
-            '--database','outputs/atlas/database','--frontend','outputs/atlas/site')
+        $argsList = @('-B','-u','src/serve_web.py','--port',$Port)
         $log = Join-Path $atlas "server-$Port"
         $process = Start-Process -FilePath $python -ArgumentList $argsList -WorkingDirectory $root -WindowStyle Hidden -PassThru -RedirectStandardOutput "$log.out.log" -RedirectStandardError "$log.err.log"
         for ($i = 0; $i -lt 80; $i++) {

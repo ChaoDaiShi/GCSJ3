@@ -1,4 +1,4 @@
-"""CLI：先冻结标签与留出块，再从冻结批次计算两期对照。"""
+"""用 prepare 创建固定样本批次，用 run 在该批次上比较两期不透水面模型。"""
 
 import argparse
 import json
@@ -11,6 +11,7 @@ from .workflow import prepare, run
 
 
 def main():
+    """读取命令行中的批次路径和项目配置，调用样本准备或训练流程。"""
     parser = argparse.ArgumentParser(description=__doc__)
     add_common_args(parser)
     parser.add_argument("step", choices=("prepare", "run"))

@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { Download } from '@lucide/vue'
 import { useAnalysis } from '../services/useAnalysis'
+import { useLandStore } from '../stores/land'
 import { useReleaseStore } from '../stores/release'
 import type { AssociationResult, AssociationFactor, ExpansionMetric } from '../types/api'
 import AnalysisChart from '../components/AnalysisChart.vue'
@@ -9,6 +10,7 @@ import { fmt, type Town } from './data'
 
 const props = defineProps<{ rows: Town[]; metric: ExpansionMetric; label: string; unit: string }>()
 const release = useReleaseStore()
+const land = useLandStore()
 const selected = defineModel<string>('selected',{ required:true })
 function choose(point: unknown) {
   const t = props.rows.find(row=>row.name===(point as {name:string}).name)
@@ -18,7 +20,7 @@ const chart = ref<InstanceType<typeof AnalysisChart> | null>(null)
 const factors = { total_area_km2: '辖区面积', built_1992_km2: '1992 年建设面积', valid_ratio: '共同有效覆盖率' }
 const factor = ref<AssociationFactor>('total_area_km2')
 const { result, loading, error, execute } = useAnalysis<AssociationResult>('associations', () => release.manifest!.run_id!)
-const params = computed(() => ({ method: 'baseline', factors: [factor.value], metric: props.metric, units: props.rows.map(r => r.unit_id) }))
+const params = computed(() => ({ method: land.model, factors: [factor.value], metric: props.metric, units: props.rows.map(r => r.unit_id) }))
 watch(params, payload => { void execute(payload) }, { immediate: true })
 const data = computed(() => result.value?.analyses[0])
 const option = computed(() => {

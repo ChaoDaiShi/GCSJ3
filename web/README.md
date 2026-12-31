@@ -1,12 +1,12 @@
 # 新都遥感前端
 
-## 图志模式
+## 统一入口
 
 面向答辩的 Vue 图志用一条滚动路线展示同址影像、空间曲面、用地流向、街镇差异、联合频数曲面、方法对照和精度复核。参见[启动、数据来源与复现步骤](docs/atlas.md)。已有图志批次时，在仓库根目录运行 `./启动图志.ps1`，再打开[本机首页](http://127.0.0.1:8765/)。
 
-## 原有专题模式
+## 图志与专题联动
 
-发布清单未包含图志时，可从目录进入原有专题，查看以下三组成果。
+图志 [算法矩阵](http://127.0.0.1:8765/#experiments) 可选择 A、B 两个模型。[空间专题](http://127.0.0.1:8765/#analysis) 提供分类与变化图、转移、驱动、地形水文、耕地景观及政策资料。右上角目录可进入完整工作台和所有分析页，刷新时保留地址中的模型选择。
 
 - `/comparison` 展示四类土地覆盖。两期 30 米网格各有 11 种方案，2021 年 15 米网格有 9 种对象方案。默认对比极端随机树（ExtraTrees）与对象随机森林。两者使用同一网格的 22 维地块特征和同一批留出格子。点击「查看输入字段」可展开训练列。
 - `/impervious` 展示不透水面。切换判定口径时地图和空间四折评价同步更新。出图口径有 8 个单独预测的模型和 1 个一致性方案，强制二分类提供 8 个模型。上方按共同可判点比较，下表按各自可判点统计。详见[分类实验说明](../docs/18-impervious-label-first.md)。
@@ -28,7 +28,7 @@ Vue 3 + TypeScript + Vite 的独立前端应用，默认读取本机导出的静
 
 ## 启动
 
-在 `web/` 下执行：
+在项目根目录执行 `.\启动图志.ps1`，使用已发布批次，统一入口为 http://127.0.0.1:8765/ 。开发时可在 `web/` 下运行以下命令，前端通过代理访问同一服务。
 
 ```powershell
 $env:npm_config_cache = 'F:\rs-tools\cache\npm'
@@ -46,6 +46,8 @@ npm.cmd run dev
 . .\activate-rs-city.ps1
 python -B tools/web/export_web_results.py --standalone-run outputs/standalone_classification/xindu-objects-v5 --impervious-run outputs/impervious/xindu-single-models-v4
 ```
+
+完成模型导出后，在已有图志原始批次的情况下运行 `python -B tools/web/integrate_atlas.py` 和 `npm.cmd --prefix web run build:atlas`，生成统一批次及网页。原图志和独立分析导出作为输入保留。完整的重新发布步骤见 [图志说明](docs/atlas.md)。
 
 仅验证导出或另存成果时，可用 `--out` 指定其他目录。此命令以本机 `xindu-manual-20261123` 批次为源，生成 `web/public/api/v1/` 中的静态成果。文件随本地构建供页面读取并留在 Git 之外。地图可切换 1992、2021 或变化图。成果中心提供图件、统计、TIFF 与报告的本地下载。
 

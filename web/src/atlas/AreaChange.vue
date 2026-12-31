@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { ArrowRight, ChevronDown } from '@lucide/vue'
 import { fmt, pct, signed, type Area } from './data'
 import FlowChart from './FlowChart.vue'
+import LandSelector from '../components/LandSelector.vue'
 import ChangeSets from './ChangeSets.vue'
 import StoryLink from './StoryLink.vue'
 
@@ -26,10 +27,11 @@ const format = (v:number) => ratio.value ? pct(v/total.value) : fmt(v)
       <div class="atlas-grid section-intro" data-reveal>
         <div>
           <span class="part">02 / Land change</span>
-          <h2>新增 <em>{{ fmt(d.added_km2) }}</em>，<br>为什么只净增 <em>{{ fmt(d.net_km2) }}</em>？</h2>
+          <h2>新增 <em>{{ fmt(d.added_km2) }}</em>，<br>净变化为 <em>{{ fmt(d.net_km2) }}</em>？</h2>
         </div>
-        <p class="prose">在{{ d.name }}，两期都能看清的土地共 <b>{{ fmt(total) }} km²</b>。其中 {{ fmt(d.added_km2) }} km² 转为建设用地，另有 {{ fmt(d.lost_km2) }} km² 从建设用地转出。两者相减，才是 {{ area.elapsed_years }} 年间的净增长。</p>
+        <p class="prose">在{{ d.name }}，两期都能看清的土地共 <b>{{ fmt(total) }} km²</b>。其中 {{ fmt(d.added_km2) }} km² 转为建设用地，另有 {{ fmt(d.lost_km2) }} km² 从建设用地转出。两者相减，才是 {{ area.elapsed_years }} 年间的净变化。</p>
       </div>
+      <div class="atlas-model-row"><LandSelector label="用地变化算法"/><RouterLink class="flat-link" to="/transitions">查看四类转移与净转入 ↗</RouterLink></div>
       <div class="atlas-grid change-grid">
         <div class="board">
           <div class="bars-title compare-controls">
@@ -66,7 +68,7 @@ const format = (v:number) => ratio.value ? pct(v/total.value) : fmt(v)
           </figure>
         </div>
         <aside class="balance" aria-live="polite">
-          <span>{{ d.name }} · 建设用地净增</span>
+          <span>{{ d.name }} · 建设用地净变化</span>
           <p class="number">{{ signed(d.net_km2) }} <small>km²</small></p>
           <div class="equation">
             <span>{{ fmt(d.added_km2,3) }} <small>转入</small></span>−
@@ -78,7 +80,7 @@ const format = (v:number) => ratio.value ? pct(v/total.value) : fmt(v)
             <ArrowRight :size="18"/>
             <span>2021 <b>{{ pct(d.built_2021_km2/total) }}</b></span>
           </div>
-          <p class="note">建设用地占可比区的比例上升了 <b>{{ fmt(d.net_km2/total*100) }}</b> 个百分点。面积与比例均按未舍入值计算。</p>
+          <p class="note">建设用地占比变化 <b>{{ fmt(d.net_km2/total*100) }}</b> 个百分点。面积与比例均按未舍入值计算。</p>
           <details open>
             <summary>哪些地方没有计入？</summary>
             <p class="note" :class="{ warning:d.valid_ratio<.9 }">按 2021 年行政边界，{{ d.name }}面积为 {{ fmt(d.total_area_km2) }} km²，两期共同有效率 {{ pct(d.valid_ratio) }}。其余 {{ fmt(d.total_area_km2-total) }} km² 缺少可比观测，未计为新增或减少。</p>

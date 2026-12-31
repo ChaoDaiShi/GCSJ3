@@ -7,6 +7,9 @@ import { exportCsv, figureUrl, fmt, townTable, type Area, type Atlas } from './d
 
 const props = defineProps<{ atlas: Atlas; area: Area }>()
 const emit = defineEmits<{ settings: [] }>()
+import LandSelector from '../components/LandSelector.vue'
+import { useLandStore } from '../stores/land'
+const land = useLandStore()
 const release = useReleaseStore()
 const batch = release.manifest!.run_id!
 const plates = props.atlas.plates
@@ -19,6 +22,8 @@ const src = (suffix: string) => figureUrl(batch,current.value.id+suffix)
 const dataFiles = [
   {key:'atlas', name:'影像、实验与区位资料'},
   {key:'method_comparison', name:'原交付精度与街镇统计'},
+  {key:'accuracy',name:'全部分类实验及精度'},
+  {key:'model_analysis',name:'11 种分类方案的空间分析'},
 ]
 const references = [
   ['USGS · Landsat 地表反射率','https://www.usgs.gov/landsat-missions/landsat-collection-2-level-2-science-products'],
@@ -40,6 +45,14 @@ function preview() {
         <div><span class="part">07 / Research plates</span><h2>把结论带回图上</h2></div>
         <p class="prose">从两期卫星观测到九个街镇，再到分类误差。{{ plates.length }} 张科研图分别注明统计范围、单位和样本量，适合报告排版与答辩展示。</p>
       </div>
+      <div class="atlas-model-row">
+        <LandSelector label="下载算法"/>
+        <button class="flat-link" @click="exportCsv(land.model+'_全区与街镇',townTable([area.district,...area.townships]))">
+          <FileSpreadsheet :size="17"/> 导出全区及街镇 CSV
+        </button>
+        <RouterLink class="flat-link" to="/results">两期栅格、变化图与专题表 ↗</RouterLink>
+      </div>
+      <p class="note archive-scope">下列五张组图记录原交付实验，保留原统计口径，不随模型切换。上方导出使用当前算法。</p>
       <div class="atlas-grid plate-layout">
         <aside>
           <div class="plate-choices" role="group" aria-label="选择科研组图">
@@ -54,9 +67,7 @@ function preview() {
             </a>
           </div>
           <p class="note">PDF 适合打印，SVG 保留可编辑文字，PNG 适合直接放入答辩幻灯片。</p>
-          <button class="flat-link" @click="exportCsv('新都区_两期建设用地',townTable([area.district,...area.townships]))">
-            <FileSpreadsheet :size="17"/> 导出全区及街镇 CSV
-          </button>
+
         </aside>
         <figure class="plate-figure">
           <button class="paper" aria-label="放大当前科研图" @click="preview">
@@ -93,9 +104,9 @@ function preview() {
         <details>
           <summary>分析报告与实验数据 <small>原始指标 · JSON</small></summary>
           <div class="record">
-            <p>全区与街镇面积出自 reports/analysis/statistics.json，原交付矩阵出自 reports/accuracy/evaluation_1992.json 与 evaluation_2021.json。同批算法与不透水面数据分别取自两份实验报告。</p>
+            <p>当前模型的面积与驱动因素来自两期 30 米分类图。精度复核采用同年冻结的留出地块。历史交付组图沿用原报告，独立列示。不透水面使用弱标签，不能当作人工验证精度。</p>
             <p v-for="(sha,name) in atlas.experiments.references" :key="name">{{ name }}<code>{{ sha }}</code></p>
-            <a v-for="f in dataFiles" :key="f.key" :href="resourceUrl('runs/'+batch+'/'+f.key+'.json')" :download="f.key+'.json'">{{ f.name }} JSON <Download :size="14"/></a>
+            <a v-for="f in dataFiles" :key="f.key" :href="resourceUrl(release.manifest!.resources[f.key].path!)" :download="f.key+'.json'">{{ f.name }} JSON <Download :size="14"/></a>
           </div>
         </details>
         <details>

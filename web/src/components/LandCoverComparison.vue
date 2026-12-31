@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { ArrowRight } from '@lucide/vue'
 import AccuracyTable from './AccuracyTable.vue'
+import PublicMatrix from './PublicMatrix.vue'
 import { useModelPair } from '../services/useModelPair'
 import { displayName, landModelNames as names } from '../services/modelInputs'
 import { useLandStore } from '../stores/land'
@@ -161,6 +162,7 @@ function delta(a?: number | null, b?: number | null) {
         </div>
       </div>
     </details>
+    <PublicMatrix v-if="first?.resolution_m === 30" :model="land.model" :year="first.year" />
   </template>
 </template>
 

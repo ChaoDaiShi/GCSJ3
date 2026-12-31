@@ -1,8 +1,4 @@
-"""Static terrain/hydrology covariates and complete 22-band feature handoff.
-
-Source observation periods are recorded separately from image years. Technical
-completeness does not certify historical terrain or river positions.
-"""
+"""将静态地形和河网对齐到影像网格，分别记录地理数据年代与影像观测日期。"""
 
 from __future__ import annotations
 
@@ -22,33 +18,29 @@ from rs_urban.config import load_context
 from rs_urban.optimized_classification.contracts import FEATURE_NAMES, FEATURE_SCHEMA_ID
 from rs_urban.preprocess import _compute_terrain_arrays
 
-STATIC_NAMES = FEATURE_NAMES[18:]  # 高程、坡度、TWI、河距的固定输入顺序。
-NODATA = -9999.0  # 地形协变量栅格的浮点缺测值。
+STATIC_NAMES = FEATURE_NAMES[18:]
+NODATA = -9999.0
 
 
 def river_distance_grid(rivers, transform, height, width, block_rows=128):
-    """Exact planar distance from pixel centers to projected river polylines."""
-    # rivers 是投影后的河网；transform 把（列，行）换算为地图坐标。
-    # height/width 是栅格行列数，block_rows 控制一次送入空间索引的像元行数。
+    """以像元中心为起点，分行计算到投影河流线的最近距离，结果以米计。"""
     if rivers.crs is None or rivers.crs.to_epsg() != 32648:
         raise ValueError("River distances require EPSG:32648, in metres")
     if rivers.empty or rivers.geometry.is_empty.any() or not rivers.is_valid.all():
         raise ValueError("A nonempty, valid river line network is required")
     if not rivers.geom_type.isin(['LineString', 'MultiLineString']).all():
         raise ValueError("River source must contain line geometries")
-    # 对线几何建空间索引：求每个像元中心到最近河网线的平面距离，单位米。
     tree = shapely.STRtree(rivers.geometry.to_numpy())
     result = np.empty((height, width), dtype=np.float32)
     for start in range(0, height, block_rows):
         stop = min(height, start + block_rows)
         rows, cols = np.indices((stop - start, width))
-        # +0.5 从像元角点移到中心；start 将块内行号换为整幅栅格行号。
+        # 整数行列对应像元角点。各加半格后，以像元中心到河流线的最短距离作为特征。
         x = transform.c + (cols + 0.5) * transform.a + (rows + start + 0.5) * transform.b
         y = transform.f + (cols + 0.5) * transform.d + (rows + start + 0.5) * transform.e
         indices, distances = tree.query_nearest(shapely.points(x.ravel(), y.ravel()),
                                                  return_distance=True, all_matches=False)
         values = np.empty((stop - start) * width, dtype=np.float32)
-        # indices[0] 是输入点编号，按它把最近距离放回原像元位置。
         values[indices[0]] = distances
         result[start:stop] = values.reshape(stop - start, width)
     return result
@@ -56,15 +48,12 @@ def river_distance_grid(rivers, transform, height, width, block_rows=128):
 
 def compute_static_covariates(dem_path, rivers, transform, crs, height, width, *,
                               smooth_window=5, buffer_cells=67):
-    """Return elevation(m), slope(deg), local buffered D8 TWI and river distance(m)."""
-    # dem_path 指向地表高程栅格；crs 与 transform 定义目标网格。smooth_window 是平滑窗口像元边长；
-    # buffer_cells 是汇流计算时向外延伸的像元数，避免在研究区边缘直接截断上游汇流。
+    """按高程、坡角、湿度指数和河距的顺序返回四层辅助信息，湿度指数采用局部缓冲区汇流量。"""
     elevation, slope, twi, dem_valid = _compute_terrain_arrays(
         Path(dem_path), transform, crs, height, width, NODATA,
         smooth_window, buffer_cells,
     )
     distance = river_distance_grid(rivers, transform, height, width)
-    # elevation（米）、slope（度）、twi（湿润指数）、distance（米）共同有效才写值。
     values = np.stack([elevation, slope, twi, distance]).astype(np.float32)
     valid = dem_valid & np.all(np.isfinite(values) & (values != NODATA), axis=0)
     values[:, ~valid] = NODATA
@@ -72,14 +61,13 @@ def compute_static_covariates(dem_path, rivers, transform, crs, height, width, *
 
 
 def _sha256(path):
+    """对源文件内容计算摘要，用于识别不同来源批次。"""
     with Path(path).open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
 def append_static_features(directory: Path, static_path: Path, source_provenance: dict) -> Path:
-    """Append four aligned static bands, propagating missingness across all 22."""
-    # directory 内已有 18 维影像特征；static_path 是同网格四项地形水文栅格。
-    # source_provenance 登记两个数据源的出处、时期与派生方法；返回 features.json 路径。
+    """把静态四层接在影像十八层之后，同步剔除任一输入缺测的位置并写入来源说明。"""
     directory, static_path = Path(directory), Path(static_path)
     partial_path = directory/'spectral_texture18.tif'
     mask_path = directory/'valid_spectral_texture18.tif'
@@ -106,8 +94,8 @@ def append_static_features(directory: Path, static_path: Path, source_provenance
             for start in range(0, partial.height, 128):
                 window = Window(0, start, partial.width, min(128, partial.height-start))
                 values = np.concatenate([partial.read(window=window), static.read(window=window)])
-                # incoming 是原影像掩膜，outgoing 是同时纳入静态变量后的有效性标记。
                 incoming = mask.read(1, window=window)
+                # 新增波段中任一变量缺测都会缩小可分类范围，原先的区外编码保持不变。
                 valid = (incoming == 1) & np.all(np.isfinite(values) & (values != NODATA), axis=0)
                 outgoing = np.where(incoming == 255, 255, valid.astype('uint8')).astype('uint8')
                 values[:, ~valid] = NODATA
@@ -139,6 +127,7 @@ def append_static_features(directory: Path, static_path: Path, source_provenance
 
 
 def main(argv=None):
+    """根据目标分辨率计算缓冲范围，生成辅助图层并组装完整分类特征。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config',type=Path,default=Path('configs/optimized_classification.toml'))
     parser.add_argument('--env-file',type=Path,default=Path('.env'))

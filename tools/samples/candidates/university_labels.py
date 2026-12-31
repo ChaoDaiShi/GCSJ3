@@ -1,4 +1,4 @@
-"""在冻结的训练区筛选高校公开产品支持的候选点，供 QGIS 同期判读。"""
+"""使用高校公开产品生成供人工复核的补样建议，候选库与正式训练集分别保存。"""
 
 import argparse
 import json
@@ -28,15 +28,14 @@ SOURCE_DOIS = {
 
 
 def pdlc_fractions(paths, grid):
-    """先拼接同济大学 2 m 类别图块，再按 30 m 格内面积聚合指示层。"""
+    """拼接高分辨率切片，计算每个目标格内硬化面、耕地及已知地类的面积比例。"""
     extent = rio.transform.array_bounds(grid["height"], grid["width"], grid["transform"])
     left, bottom, right, top = transform_bounds(grid["crs"], "EPSG:4326", *extent)
-    # 截取边界略向外扩展，避免边缘格仅有部分来源覆盖。
     window = (left-.001, bottom-.001, right+.001, top+.001)
     mosaic, transform = merge(paths, bounds=window, nodata=0)
     raw = mosaic[0]
-    # 0 是无覆盖。聚合时分母包含 0，单独记录有类别的实际覆盖比例。
     def fraction(condition):
+        """将满足条件的源像元标为 1，按覆盖面积聚合到目标网格。"""
         values = warp(condition.astype("uint8"), transform, "EPSG:4326", grid,
                       Resampling.average, 255, "float32")
         values[values == 255] = 0
@@ -47,9 +46,11 @@ def pdlc_fractions(paths, grid):
 
 
 def suggested_codes(year, gisa, crop, clcd, fractions=None):
-    """GISA-new 记录首次出现年份。观测当年首次出现的像元不进入候选库。"""
+    """按目标年筛选既有硬化面或耕地。返回 1 表示不透水建议，2 表示耕地建议，0 表示暂不采用。"""
     cutoff = {1992: 10, 2021: 39}[year]
+    # 只有在目标年前已检出，且 CLCD 支持不透水、CACD 排除耕地时才保留正例建议。
     built = (gisa > 0) & (gisa < cutoff) & (crop == 0) & (clcd == 8)
+    # 两份同期产品都支持耕地，并且截至观测年没有检出硬化面。目标年首次检出的点两边都不用。
     field = ((gisa == 0) | ((gisa > cutoff) & (gisa <= 39))) & (crop == 1) & (clcd == 1)
     if year == 2021:
         hard_surface, cropland, covered = fractions
@@ -59,6 +60,7 @@ def suggested_codes(year, gisa, crop, clcd, fractions=None):
 
 
 def export_candidates(data, batch, output):
+    """在冻结训练区内避开已有点及其邻域，输出候选图层和数据来源核查记录。"""
     frozen = json.loads((batch/"preparation.json").read_text(encoding="utf8"))
     for filename, digest in frozen["frozen_sha256"].items():
         if sha(batch/filename) != digest:
@@ -84,7 +86,6 @@ def export_candidates(data, batch, output):
         clcd_file = data/settings["labels"][f"clcd_{year}"]["path"]
         sources.extend([crop_file, clcd_file])
         clcd = read_category(clcd_file, grid)
-        # CACD 的 0 表示非耕地，是有效值。源数据的 3 表示缺测。
         with rio.open(crop_file) as ds:
             crop = warp(ds.read(1), ds.transform, ds.crs, grid, Resampling.nearest, 3)
         proposed = suggested_codes(year, gisa, crop, clcd, fractions)
@@ -92,14 +93,13 @@ def export_candidates(data, batch, output):
             sr = ds.read()
         with rio.open(batch/f"qa_valid_{year}.tif") as ds:
             basic, _, valid = predictors(sr, ds.read(1) == 1)
-        # 先剔除隔离带和留出块，原有训练点及困难点的 3×3 邻域也不重复抽。
         occupied = np.zeros_like(study)
         for file, layer in (("weak_training.gpkg", f"weak_{year}"),
                             ("review_points.gpkg", f"training_difficult_{year}")):
             existing = gpd.read_file(batch/file, layer=layer)
             occupied[existing.row, existing.col] = True
+        # 排除已有点及周围八个格子，防止补充候选与既有训练证据重复。
         eligible = training & valid & ~ndi.binary_dilation(occupied, structure=np.ones((3, 3)))
-        # 斑块编号先按原始地图共识确定，不能因分块或掩膜造成虚假的新斑块。
         picks = sample_patches(np.where(study, proposed, 0), eligible, cap=3,
                                seed=settings["seed"] + year, spacing=3)
         rows, cols, patches = np.array(picks, dtype=int).reshape(-1, 3).T

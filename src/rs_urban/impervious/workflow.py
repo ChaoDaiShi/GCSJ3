@@ -1,4 +1,4 @@
-"""导出带来源的弱标签、盲审包和两期实验产品。"""
+"""从标签冻结到模型对照，按年份管理不透水面样本、预测图和变化统计。"""
 
 import hashlib
 import json
@@ -27,16 +27,18 @@ REVIEW_FILE = "review_points.gpkg"
 
 
 def json_out(path, value):
+    """按批次写出可供后续步骤读取的 JSON 记录。"""
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def sha(path):
+    """生成文件内容指纹，用于追踪冻结样本及输入版本。"""
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 def points(rows, grid, **attrs):
-    """像元行列号与投影坐标都保留，点 ID 在当前公共网格上稳定。"""
+    """把栅格行列号转换为像元中心坐标，并保留可重复定位的点号。"""
     r, c = np.array(list(rows), dtype="int32").reshape(-1, 2).T
     transform = grid["transform"]
     x, y = transform.c + (c + 0.5) * transform.a, transform.f + (r + 0.5) * transform.e
@@ -46,16 +48,17 @@ def points(rows, grid, **attrs):
 
 
 def write_layer(frame, path, name):
+    """按指定图层名保存带空间位置的记录。"""
     frame.to_file(path, layer=name, driver="GPKG", index=False)
 
 
 def review_points(rows, grid, date_first=None, date_last=None):
+    """按可用影像时期建立判读字段，空值表示尚未判读，零表示无法确定。"""
     result = points(rows, grid)
     years = [1992] if date_last is None else [2021] if date_first is None else [1992, 2021]
     dates = {1992: date_first, 2021: date_last}
     for year in years:
         result[f"image_{year}"] = dates[year]
-        # 判读者填 1=不透水、2=非不透水、0=不确定；空表示未判读。
         result[f"ref_{year}"] = pd.array([None]*len(result), dtype="Int32")
         result[f"cover_{year}"] = pd.Series("", index=result.index)
         result[f"evidence_{year}"] = pd.Series("", index=result.index)
@@ -63,6 +66,7 @@ def review_points(rows, grid, date_first=None, date_last=None):
 
 
 def read_inputs(data, cfg):
+    """以研究区栅格为基准读取配置列出的观测景，并记录各景原文件摘要。"""
     grid, study = grid_from_aoi(data / "processed/grids/aoi_30m.tif")
     scenes = {}
     for key, scene in cfg["scenes"].items():
@@ -75,6 +79,7 @@ def read_inputs(data, cfg):
 
 
 def labels_for(data, cfg, grid):
+    """对齐公开地表图，返回分年 CLCD 二分类图、源产品数组、共识标签与依据。"""
     raw = {}
     evidence = {}
     for name, spec in cfg["labels"].items():
@@ -87,6 +92,7 @@ def labels_for(data, cfg, grid):
     clcd = {year: binary_classes(raw[f"clcd_{year}"], "clcd") for year in (1992, 2021)}
     glc = {year: binary_classes(raw[f"glc_{year}"], "glc") for year in (1990, 1995, 2021)}
     wc = raw["worldcover_2021"]
+    # 1992 年用前后两期 GLC 与当年 CLCD 共同取样，2021 年加入 WorldCover 建成区比例。
     frac = wc[WORLDCOVER_CODES.index(50)]
     results = {
         1992: consensus([clcd[1992], glc[1990], glc[1995]]),
@@ -96,6 +102,7 @@ def labels_for(data, cfg, grid):
 
 
 def prepare(data, out, cfg):
+    """划定空间块、筛选弱标签并生成供后续训练和人工盲判使用的固定批次。"""
     grid, study, scenes = read_inputs(data, cfg)
     clcd, raw, consensus_by_year, evidence = labels_for(data, cfg, grid)
     out.mkdir(parents=True, exist_ok=False)
@@ -126,6 +133,7 @@ def prepare(data, out, cfg):
         basic, _, valid = predictors(sr, valid)
         valid_by_year[year] = valid
         agreed, votes = consensus_by_year[year]
+        # 只在可训练位置抽取共识点。来源和斑块编号随点保存，供空间验证追溯。
         picks = sample_patches(np.where(study, agreed, 0), training & valid,
                                cfg["patch_cap"], seed + year, cfg["spacing_pixels"])
         r, c, patch = np.array(picks, dtype="int32").reshape(-1, 3).T
@@ -145,7 +153,6 @@ def prepare(data, out, cfg):
         write_tif(out / f"clcd_binary_{year}.tif", np.where(study, clcd[year], 0), grid, 0)
         write_tif(out / f"consensus_{year}.tif", np.where(study, agreed, 0), grid, 0)
         near_positive = ndi.binary_dilation(clcd[year] == 1, iterations=2)
-        # 地图分歧/边缘与偏亮裸土迹象用于抽点；它们都不是实地标签。
         bsi = basic[..., 9]
         bare_signal = bsi > np.quantile(bsi[valid], 0.85)
         difficult = valid & ((agreed == 0) | ((agreed == 2) & near_positive) | bare_signal)
@@ -169,7 +176,6 @@ def prepare(data, out, cfg):
             weak_train_patches=int(len(np.unique(patch))),
             strict_tree_candidates=int((valid & (raw[f"clcd_{year}"] == 2) & glc_tree).sum()),
             training_review_points=len(train_frame))
-    # 在模型运行前，用参考地图的转移类型冻结判读设计，并与盲审表分开保存。
     strata = change_codes(clcd[1992], clcd[2021])
     common = valid_by_year[1992] & valid_by_year[2021]
     picked = sample_strata(strata, holdout & common, blocks, cfg["holdout_per_stratum"], seed)
@@ -181,7 +187,6 @@ def prepare(data, out, cfg):
     blind["block_id"] = frozen_design.block_id
     write_layer(blind, out / REVIEW_FILE, "holdout_blind")
     for year in (1992, 2021):
-        # 困难复核单独抽取，排除主验收点，也不参与训练。
         occupied = np.zeros_like(holdout)
         occupied[blind.row, blind.col] = True
         cases = sample_strata((consensus_by_year[year][0] == 0).astype("uint8"),
@@ -204,6 +209,7 @@ def prepare(data, out, cfg):
 
 
 def read_review(path, layer, year, split, expected, design=None):
+    """按年份和分区读取已确认结果。主盲判点还需与原抽样设计逐点对应。"""
     data = gpd.read_file(path, layer=layer)
     if design is not None:
         frozen = design.set_index("point_id")
@@ -230,7 +236,7 @@ def read_review(path, layer, year, split, expected, design=None):
 
 
 def vector_classes(path, arr, grid, district, date=None):
-    """将分类或变化栅格的同值连通单元转为可在 QGIS 使用的 SHP。"""
+    """把类别或变化栅格的连通区域转为可供 GIS 读取的地物面。"""
     values, geoms = [], []
     for geom, code in shapes(arr, mask=(arr > 0) & (arr != 255), transform=grid["transform"]):
         values.append(int(code))
@@ -245,7 +251,7 @@ def vector_classes(path, arr, grid, district, date=None):
 
 
 def area_units(data, grid, study):
-    """行政区内部像元直接计面积，边缘像元按精确交面积计。"""
+    """为各行政单元准备像元索引与面积权重，边界格仅计落在单元内的部分。"""
     townships = gpd.read_file(data / "processed/boundaries/xindu_2021.gpkg", layer="townships").to_crs(grid["crs"])
     district = gpd.read_file(data / "processed/boundaries/xindu_2021.gpkg", layer="study_area").to_crs(grid["crs"])
     full = district.geometry.union_all()
@@ -264,13 +270,13 @@ def area_units(data, grid, study):
         weights[rr, cc] = shapely.area(shapely.intersection(cells, geom))
         if not np.isclose(weights.sum(), geom.area, atol=1e-4):
             raise ValueError(f"公共网格未覆盖街镇完整几何：{unit_id}")
-        # AOI 外若有边缘面积，由状态 255 并入缺测，不静默丢弃。
         idx = np.flatnonzero(weights)
         out.append((unit_id, name, idx, weights.flat[idx]))
     return full, out
 
 
 def summarize_change(change, units, experiment):
+    """分单元汇总新增、减少和稳定等变化状态的图上面积。"""
     names = ("missing", "stable_nonimpervious", "gain", "loss", "stable_impervious", "uncertain")
     rows = []
     for unit_id, name, ids, weights in units:
@@ -287,7 +293,7 @@ def summarize_change(change, units, experiment):
 
 
 def gain_review_areas(unit_tables):
-    """一致新增必为基线新增的子集，两者面积之差是同区需要复核的面积。"""
+    """从基线新增面积扣除多模型一致新增部分，按待核查面积排序。"""
     gains = unit_tables.pivot(index=["unit_id", "name"], columns="experiment", values="gain_km2")
     result = gains[["A_rf_spectral", "E_agreement"]].rename(columns={
         "A_rf_spectral": "baseline_gain_km2", "E_agreement": "agreed_gain_km2"})
@@ -296,6 +302,7 @@ def gain_review_areas(unit_tables):
 
 
 def export_training_queue(review_file, split, out):
+    """整理训练区复核清单，保留与抽样点对应的编号。"""
     queues = []
     for year in (1992, 2021):
         candidates = gpd.read_file(review_file, layer=f"training_difficult_{year}")
@@ -309,6 +316,7 @@ def export_training_queue(review_file, split, out):
 
 
 def validate_labels(out, paths_by_year, maps_by_year, reviews, difficult, name):
+    """在人工判读点提取各方案结果，分别统计主样本和困难样本的表现。"""
     rows = []
     for year, maps in maps_by_year.items():
         refs = reviews[year]
@@ -324,10 +332,8 @@ def validate_labels(out, paths_by_year, maps_by_year, reviews, difficult, name):
                 for block in [-1, *sorted(frame.block_id.unique())]:
                     in_block = np.ones(len(y), bool) if block == -1 else frame.block_id.to_numpy() == block
                     chosen = common & in_block
-                    # 各方法单独统计实际可判率，共同可判点另列以便同点对比。
                     entry = scores(y[in_block], prediction[in_block])
                     paired = scores(y[chosen], prediction[chosen])
-                    # 误报率只用独立困难负例；未知覆盖不冒充负预测。
                     negative = is_bare & in_block & np.isin(prediction, (1, 2))
                     entry.update(year=year, method=method, subset=subset, block_id=block,
                                  reference_labeled=int(in_block.sum()),
@@ -341,6 +347,7 @@ def validate_labels(out, paths_by_year, maps_by_year, reviews, difficult, name):
 
 
 def change_checks(out, design, reviews, changes):
+    """用两期均可用的人工参考记录核对变化类别。"""
     paired = reviews[1992][["point_id", "ref_1992"]].merge(
         reviews[2021][["point_id", "ref_2021"]], on="point_id").merge(design, on="point_id")
     actual = change_codes(paired.ref_1992.to_numpy(int), paired.ref_2021.to_numpy(int))
@@ -360,6 +367,10 @@ def change_checks(out, design, reviews, changes):
 
 
 def run(data, batch, out, review_file=None):
+    """按年份拟合并保存分类器，生成逐模型分数、地图、空间诊断和变化统计。
+    训练使用冻结批次的弱标签。只有训练区内符合条件的人工困难负例才会
+    补入相应实验；留出判读只供评价。返回本次运行的汇总记录。
+    """
     frozen = json.loads((batch/"preparation.json").read_text(encoding="utf-8"))
     for filename, expected in frozen["frozen_sha256"].items():
         if sha(batch/filename) != expected:
@@ -393,6 +404,7 @@ def run(data, batch, out, review_file=None):
         valid_h = valid[hr, hc]
         hr, hc = hr[valid_h], hc[valid_h]
         r, c = np.r_[wr, hr], np.r_[wc, hc]
+        # A 只包含弱标签，B 还允许追加经过人工确认的训练区困难负例。
         A = weak.label_code.to_numpy(int)
         B = np.r_[A, np.full(len(hr),2,int)]
         status[y] = dict(weak_n=len(weak), added_difficult_negatives=len(hr),
@@ -401,7 +413,6 @@ def run(data, batch, out, review_file=None):
         points_oof, metrics_oof = weak_diagnostics(weak, basic, enriched, y, cfg["seed"], cfg["certainty"])
         development_points.append(points_oof)
         development_metrics.extend(metrics_oof)
-        # 人工难例没有来源斑块编号，同空间块内的人工负例共用一个权重组。
         manual_groups = -1 - h.block_id.to_numpy(int)[valid_h]
         patch_ids = np.r_[weak.patch_id.to_numpy(int), manual_groups]
         experiments = {"A_rf_spectral": ("rf", basic, wr, wc, A)}
@@ -412,12 +423,12 @@ def run(data, batch, out, review_file=None):
         hard_by_year[y], quality_by_year[y] = {}, {}
         for name, (algorithm, matrix, rr, cc, codes) in experiments.items():
             balanced = name == "D_rf_patch_context"
+            # 只有 D 按斑块分摊样本权重，其他邻域模型使用相同的特征列与训练坐标。
             model = fit_model(algorithm, matrix[rr,cc], codes, cfg["seed"],
                               patch_ids if balanced else None)
             hard, quality, probability = predict(model, matrix, valid, study, cfg["certainty"])
             write_tif(out/f"{name}_{y}_class.tif", quality, grid, 255)
             write_tif(out/f"{name}_{y}_score.tif", probability, grid, -9999)
-            # 为像元基线与两个替代分类器提供可直接在 QGIS 打开的矢量。
             if name in ("A_rf_spectral", "C_xgboost_context", "F_extra_trees_context"):
                 vector_classes(out/f"{name}_{y}.shp", quality, grid, district, metadata["acquired"])
             weighting = "class_and_patch" if balanced else "class"
@@ -430,6 +441,7 @@ def run(data, batch, out, review_file=None):
                              hard_negatives=0 if name == "A_rf_spectral" else len(hr)),
                         out/f"{name}_{y}.joblib")
             hard_by_year[y][name], quality_by_year[y][name] = hard, quality
+        # 一致性方案直接合并已拒判的三幅地图，不需要额外拟合分类器。
         agreement = agreement_map([quality_by_year[y][method] for method in AGREEMENT_MEMBERS])
         quality_by_year[y]["E_agreement"] = agreement
         write_tif(out/f"E_agreement_{y}_class.tif", agreement, grid, 255)
@@ -455,7 +467,6 @@ def run(data, batch, out, review_file=None):
         write_tif(out/f"{name}_change.tif", values, grid, 255)
         tables.extend(summarize_change(values, units, name))
     vector_classes(out/"A_rf_spectral_change.shp", changes["A_rf_spectral"], grid, district)
-    # 基线判新增而三模型没有确认的像元，作为复核线索，与冻结盲判点分开。
     baseline_gain = changes["A_rf_spectral"] == 2
     candidates = np.where(study, 0, 255).astype("uint8")
     candidates[baseline_gain] = np.where(changes["E_agreement"][baseline_gain] == 2, 1, 2)

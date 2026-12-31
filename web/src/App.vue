@@ -3,14 +3,15 @@ import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, 
 import { RouterLink, RouterView, useRoute } from 'vue-router'
 import { ArrowUpRight, Database, Menu, RefreshCw, Settings2, X, Maximize, Minimize } from '@lucide/vue'
 import { useReleaseStore } from './stores/release'
-import { chapters, routeChapters } from './atlas/data'
+import { chapters } from './atlas/data'
 import './atlas/style.css'
+import './atlas/unified.css'
 
 const AtlasPage = defineAsyncComponent(() => import('./atlas/AtlasPage.vue'))
 const route = useRoute()
 const release = useReleaseStore()
 const isAtlas = computed(() => release.manifest?.resources.atlas?.status === 'ready')
-const story = computed(() => isAtlas.value && !!routeChapters[String(route.name)])
+const story = computed(() => isAtlas.value && route.name === 'overview')
 const isCover = computed(() => story.value && scrolled.value < 54)
 const menu = ref<HTMLDialogElement | null>(null)
 const settings = ref(false)
@@ -23,7 +24,7 @@ const full = ref(false)
 const canExpand = document.fullscreenEnabled
 
 const routes = [
-  ['/', '项目总览'], ['/workbench', '分析工作台'], ['/map', '时空地图'], ['/comparison', '算法对比'],
+  ['/overview', '项目总览'], ['/workbench', '分析工作台'], ['/map', '时空地图'], ['/comparison', '算法对比'],
   ['/impervious', '不透水面'], ['/accuracy', '分类精度'], ['/expansion', '街镇扩张'],
   ['/transitions', '地类转移'], ['/drivers', '驱动因素'], ['/terrain', '地形与洪涝'],
   ['/landscape', '耕地与景观'], ['/policies', '政策叠加'], ['/results', '成果中心'],
@@ -31,13 +32,12 @@ const routes = [
 const hasMultiyear = computed(() => release.manifest?.resources.multiyear?.status === 'ready')
 const readingOrder = computed(() => [
   chapters[0], chapters[1], { id:'surface', name:'三维探索' }, chapters[2], chapters[3],
-  chapters[4], { id:'distribution', name:'联合分布' }, { id:'experiments', name:'方法矩阵' },
-  chapters[5], ...(hasMultiyear.value ? [chapters[6]] : []), chapters[7],
+  chapters[4], { id:'distribution', name:'联合分布' }, { id:'experiments', name:'方法矩阵' }, { id:'analysis', name:'空间专题' }, chapters[5], ...(hasMultiyear.value ? [chapters[6]] : []), chapters[7],
 ])
 const links = computed(() => isAtlas.value
-  ? readingOrder.value.map(item => ({ ...item, to: '/#' + item.id }))
+  ? [...readingOrder.value.map(item => ({ ...item, to: '/#' + item.id })), ...routes.map(([to,name]) => ({ id:to, name, to }))]
   : routes.map(([to, name]) => ({ id: to, name, to })))
-const primary = computed(()=>isAtlas.value ? links.value.filter(link=>!['intro','distribution','experiments','sources'].includes(link.id)) : links.value.slice(0,6))
+const primary = computed(()=>isAtlas.value ? links.value.filter(link=>!link.id.startsWith('/') && !['intro','distribution','experiments','sources'].includes(link.id)) : links.value.slice(0,6))
 
 function openMenu(config = false) {
   settings.value = config
@@ -99,8 +99,8 @@ onUnmounted(() => {
         </RouterLink>
         <nav aria-label="主导航" class="primary-nav">
           <RouterLink v-for="item in primary" :key="item.id" :to="item.to"
-            :class="{ selected: isAtlas ? active === item.id : route.path === item.to }"
-            :aria-current="(isAtlas ? active === item.id : route.path === item.to) ? 'location' : undefined">
+            :class="{ selected: story ? active === item.id : route.path === item.to }"
+            :aria-current="(story ? active === item.id : route.path === item.to) ? 'location' : undefined">
             {{ item.name }}
           </RouterLink>
         </nav>
@@ -111,7 +111,7 @@ onUnmounted(() => {
           <RouterLink :to="isAtlas ? '/#sources' : '/results'" class="nav-data" :aria-current="active==='sources'?'location':undefined">
             <Database :size="15"/>数据与成果<ArrowUpRight :size="15"/>
           </RouterLink>
-          <button class="nav-square nav-menu" :class="{ 'legacy-menu': !isAtlas }" aria-label="打开目录" @click="openMenu()"><Menu :size="23"/></button>
+          <button class="nav-square nav-menu" aria-label="打开目录" @click="openMenu()"><Menu :size="23"/></button>
         </div>
       </div>
       <div class="read-progress" :style="{ transform: 'scaleX(' + progress + ')' }"></div>
@@ -130,10 +130,10 @@ onUnmounted(() => {
       <div v-else-if="release.checkedAt" class="legacy-body">
         <div class="atlas-container legacy-top">
           <button class="flat-link" @click="openMenu()"><Menu :size="17"/>全部专题</button>
-          <span>{{ route.meta.title }}</span>
+          <RouterLink class="flat-link" to="/#analysis">返回图志 · 空间专题 ↑</RouterLink>
           <button class="flat-link" @click="openMenu(true)"><Settings2 :size="17"/>接口设置</button>
         </div>
-        <RouterView />
+        <RouterView :key="String(route.name)" />
       </div>
     </main>
 

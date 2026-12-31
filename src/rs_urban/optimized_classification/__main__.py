@@ -1,30 +1,4 @@
-"""新都区四类优化遥感分类命令行入口与阶段调度模块 (__main__.py)。
-
-依据 2026-11-10 优化分类并发开发计划 (C10 阶段命令与测试闭环 & C11 运行清单交付)：
-1. 实现 main(argv: list[str] | None = None) -> int：
-   - 命令行参数：
-     - --config（默认 configs/optimized_classification.toml）
-     - --env-file（默认 .env）
-     - --run-id（必需）
-     - --stage（支持 freeze-split, prepare, classify, evaluate, export, all）
-     - --year（可选，int，1992 或 2021）
-     - --resolution（可选，int，30 或 15）
-2. 各阶段调度逻辑：
-   - freeze-split: 调用 C03 freeze_split(ctx, run_id)，生成 split.json；
-   - prepare: 根据 --year 和 --resolution 构造 GridKey，调用 C02 load_inputs，调用 C03 build_pixel_samples；
-   - classify: 根据 --year 和 --resolution 构造 GridKey，调用 C02 load_inputs；定位 SampleFiles；
-     若为 30m 网格调用 C05 train_predict_baselines；调用 C04 build_objects；调用 C06 train_predict_stacking；
-     调用 C07 refine_classification；
-   - evaluate: 根据 --year 和 --resolution 构造 GridKey，收集分类产物映射 maps，读取 holdout_pixels.csv，
-     调用 C08 evaluate_grid；
-   - export: 读取 run-manifest.json 的 checks 或汇总 evaluation.json，提取 approved_keys，
-     调用 C09 export_classification(ctx, run_id, approved_keys)；
-   - all: 顺序执行 freeze-split，对三个支持网格 (1992,30), (2021,30), (2021,15) 分别执行
-     prepare, classify, evaluate，生成 run-manifest.json，最后执行 export。
-3. 运行清单生成逻辑 (C11):
-   在 reports/optimized_classification/{run_id}/run-manifest.json 构建完整运行审计清单：
-   包含 run_id, code_revision, method_revision, sample_version, split_id, inputs, commands, artifacts, checks。
-"""
+"""按网格执行样本准备、模型训练、空间推理、精度评价和成果导出。"""
 
 from __future__ import annotations
 
@@ -60,7 +34,6 @@ from rs_urban.optimized_classification.samples import (
 from rs_urban.optimized_classification.stacking import train_predict_stacking
 
 
-# 支持的标准网格规格列表
 SUPPORTED_GRID_KEYS: tuple[GridKey, ...] = (
     GridKey(1992, 30),
     GridKey(2021, 30),
@@ -69,7 +42,7 @@ SUPPORTED_GRID_KEYS: tuple[GridKey, ...] = (
 
 
 def _compute_sha256(file_path: Path) -> str:
-    """计算指定文件的 SHA-256 哈希十六进制字符串。"""
+    """逐块读取大文件并生成内容摘要，供运行清单比对。"""
     hasher = hashlib.sha256()
     with open(file_path, "rb") as f:
         while chunk := f.read(65536):
@@ -78,7 +51,7 @@ def _compute_sha256(file_path: Path) -> str:
 
 
 def _get_code_revision(repo_root: Path) -> str:
-    """尝试获取当前代码仓库 Git HEAD 提交哈希，若不可用则返回 unknown。"""
+    """读取当前提交号，缺少可用的版本记录时标为 unknown。"""
     try:
         res = subprocess.run(
             ["git", "rev-parse", "HEAD"],
@@ -95,7 +68,7 @@ def _get_code_revision(repo_root: Path) -> str:
 
 
 def _rel_path(path: Path, base: Path) -> str:
-    """将绝对路径转换为相对于 base 的 POSIX 相对路径；若不在 base 下则返回 POSIX 字符串。"""
+    """优先记录相对路径，基准目录外的文件保留原位置。"""
     try:
         return path.resolve().relative_to(base.resolve()).as_posix()
     except ValueError:
@@ -103,10 +76,9 @@ def _rel_path(path: Path, base: Path) -> str:
 
 
 def _collect_inputs(ctx: ProjectContext) -> list[dict[str, Any]]:
-    """收集本批次依赖的所有网格及公共输入文件信息清单。"""
+    """登记各网格依赖的影像、标签和公共配置。"""
     input_items: list[dict[str, Any]] = []
 
-    # 1. 逐网格规格特征及元数据
     for key in SUPPORTED_GRID_KEYS:
         year, res = key.year, key.resolution_m
         p_dir = ctx.data / "processed" / "optimized_classification" / str(year) / f"{res}m"
@@ -126,7 +98,6 @@ def _collect_inputs(ctx: ProjectContext) -> list[dict[str, Any]]:
             "ready": feat_file.is_file() and mask_file.is_file() and meta_file.is_file(),
         })
 
-    # 2. 公共图层与参考数据
     common_dir = ctx.data / "processed" / "optimized_classification" / "common"
     ref_dir = ctx.data / "processed" / "optimized_classification" / "reference"
     bound_file = ctx.data / "processed" / "optimized_classification" / "boundaries" / "xindu_2021.gpkg"
@@ -150,7 +121,7 @@ def _collect_inputs(ctx: ProjectContext) -> list[dict[str, Any]]:
 
 
 def _collect_artifacts(ctx: ProjectContext, run_id: str) -> list[dict[str, Any]]:
-    """递归收集本批次 outputs 与 reports 目录下的产物文件并计算 SHA-256。"""
+    """枚举本批次的模型、地图与报告并记录文件摘要。"""
     manifest_rel = f"optimized_classification/{run_id}/run-manifest.json"
     artifacts: list[dict[str, Any]] = []
 
@@ -168,7 +139,6 @@ def _collect_artifacts(ctx: ProjectContext, run_id: str) -> list[dict[str, Any]]
                 if not fpath.is_file():
                     continue
                 rel_p = _rel_path(fpath, ctx.root)
-                # 排除清单自身避免哈希自循环
                 if rel_p.endswith(manifest_rel) or fname == "run-manifest.json":
                     continue
                 size_b = fpath.stat().st_size
@@ -184,10 +154,9 @@ def _collect_artifacts(ctx: ProjectContext, run_id: str) -> list[dict[str, Any]]
 
 
 def _evaluate_checks(ctx: ProjectContext, run_id: str) -> list[dict[str, Any]]:
-    """核对三个目标网格的输入、环境与独立评价状态，出具准入判定检查项。"""
+    """逐网格读取评价记录和环境状态，汇总各项检查结果。"""
     checks: list[dict[str, Any]] = []
 
-    # 1. 探针核验运行环境
     probe = probe_densecrf()
     env_blocked = probe.get("status") == "blocked_environment"
 
@@ -252,16 +221,7 @@ def build_or_update_manifest(
     run_id: str,
     new_commands: list[dict[str, Any]] | None = None,
 ) -> Path:
-    """构建或递增更新批次运行清单 run-manifest.json。
-
-    Args:
-        ctx: 项目运行上下文。
-        run_id: 当前批次运行标识。
-        new_commands: 本次执行追加的阶段命令记录列表。
-
-    Returns:
-        Path: 输出的 run-manifest.json 绝对路径。
-    """
+    """合并已执行命令、输入和产物记录，返回更新后的批次清单路径。"""
     manifest_path = ctx.reports / "optimized_classification" / run_id / "run-manifest.json"
     existing_commands: list[dict[str, Any]] = []
 
@@ -276,7 +236,6 @@ def build_or_update_manifest(
     if new_commands:
         existing_commands.extend(new_commands)
 
-    # 读取划分版本与 ID
     split_file = ctx.reports / "optimized_classification" / run_id / "samples" / "split.json"
     split_id = "spatial_stratified_v1"
     sample_version = "v1"
@@ -300,14 +259,11 @@ def build_or_update_manifest(
     artifacts_info = _collect_artifacts(ctx, run_id)
 
     manifest_data = {
-        # run_id 标识批次，code_revision 指向代码版本，method_revision 记录算法方案版本。
-        # sample_version 与 split_id 确定实际的样本版本和空间划分。
         "run_id": run_id,
         "code_revision": code_revision,
         "method_revision": method_revision,
         "sample_version": sample_version,
         "split_id": split_id,
-        # inputs 与 artifacts 记录输入和成果，commands 保留各阶段运行记录，checks 保存审核状态。
         "inputs": inputs_info,
         "commands": existing_commands,
         "artifacts": artifacts_info,
@@ -322,14 +278,14 @@ def build_or_update_manifest(
 
 
 def execute_freeze_split(ctx: ProjectContext, run_id: str) -> Path:
-    """执行阶段 freeze-split：冻结空间样本划分。"""
+    """先固定跨年分组，后续网格从同一份记录取得留出归属。"""
     split_path = freeze_split(ctx=ctx, run_id=run_id)
     print(f"[freeze-split] Split successfully frozen: {split_path}")
     return split_path
 
 
 def execute_prepare(ctx: ProjectContext, run_id: str, key: GridKey) -> SampleFiles:
-    """执行阶段 prepare：接入网格输入并提取像元级样本与留出掩膜。"""
+    """把标注投影到指定网格，生成分类训练所需的像元表和留出掩膜。"""
     inputs = load_inputs(ctx, key)
     split_path = ctx.reports / "optimized_classification" / run_id / "samples" / "split.json"
     if not split_path.is_file():
@@ -345,9 +301,8 @@ def execute_prepare(ctx: ProjectContext, run_id: str, key: GridKey) -> SampleFil
 
 
 def execute_classify(ctx: ProjectContext, run_id: str, key: GridKey) -> Path:
-    """执行阶段 classify：多模型对照基线训练、SLIC 对象建模、Stacking 集成与 DenseCRF 精化。"""
+    """调度当前网格的基线、对象模型和后处理，返回最终分类栅格。"""
     inputs = load_inputs(ctx, key)
-    # ctx 提供目录和参数，run_id 决定成果归属，key 确定本次处理的年份与像元边长。
     year, res = key.year, key.resolution_m
 
     train_csv = (
@@ -377,25 +332,21 @@ def execute_classify(ctx: ProjectContext, run_id: str, key: GridKey) -> Path:
     samples = SampleFiles(train_csv=train_csv, holdout_mask=holdout_mask)
     grid_out_dir = ctx.outputs / "optimized_classification" / run_id / str(year) / f"{res}m"
 
-    # 若为 30m 网格，执行 SVM 与 RF 两个像元级对照模型
     if res == 30:
         print(f"[classify] Training pixel baselines for {key}...")
+        # 像元路线直接用训练点行列号读取波段，供两个传统分类器比较。
         baselines = train_predict_baselines(ctx, inputs, samples, grid_out_dir)
         print(f"[classify] Baseline models complete: {list(baselines.keys())}")
 
-    # SLIC 超像素分割与对象特征构建
-    # objects 包含像元到对象的映射、全区对象特征和通过留出隔离的训练对象。
     print(f"[classify] Building SLIC objects and features for {key}...")
+    # 对象路线先汇总特征，再以标签和空间组筛选可训练对象。
     objects = build_objects(ctx, inputs, samples, grid_out_dir)
 
-    # Stacking 集成学习
-    # stacking 保存基模型与元模型以及按类别顺序回填的四波段概率栅格。
     print(f"[classify] Training Stacking classifier for {key}...")
     stacking = train_predict_stacking(ctx, inputs, objects, grid_out_dir)
 
-    # DenseCRF 空间-光谱条件随机场后处理精化
-    # 最终图供独立留出评价，两期 30 m 最终图还会用于共同有效范围内的扩张量算。
     print(f"[classify] Applying DenseCRF spatial-spectral refinement for {key}...")
+    # 后处理单独写图，保留原始概率用于计算加入空间约束前后的差异。
     final_tif = refine_classification(ctx, inputs, stacking, grid_out_dir)
 
     print(f"[classify] Classification pipeline finished for {key}. Final map: {final_tif}")
@@ -403,7 +354,7 @@ def execute_classify(ctx: ProjectContext, run_id: str, key: GridKey) -> Path:
 
 
 def execute_evaluate(ctx: ProjectContext, run_id: str, key: GridKey) -> Path:
-    """执行阶段 evaluate：读取独立留出验证集并出具四分类精度报告。"""
+    """将同一网格的预测与冻结参考样本配对，返回评价记录路径。"""
     year, res = key.year, key.resolution_m
     final_tif = (
         ctx.outputs
@@ -473,8 +424,7 @@ def execute_evaluate(ctx: ProjectContext, run_id: str, key: GridKey) -> Path:
 
 
 def execute_export(ctx: ProjectContext, run_id: str) -> Path:
-    """执行阶段 export：读取核准网格并导出成果压缩包、地图图层与发布索引。"""
-    # 优先从已有的 run-manifest.json 中提取 passed 网格
+    """汇总可导出的网格，生成分类成果目录索引。"""
     manifest_path = ctx.reports / "optimized_classification" / run_id / "run-manifest.json"
     approved_keys: list[GridKey] = []
 
@@ -488,7 +438,6 @@ def execute_export(ctx: ProjectContext, run_id: str) -> Path:
         except Exception:
             approved_keys = []
 
-    # 若未找到签认记录则直接核查各网格 evaluation.json
     if not approved_keys:
         for k in SUPPORTED_GRID_KEYS:
             eval_p = (
@@ -518,14 +467,7 @@ def execute_export(ctx: ProjectContext, run_id: str) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """优化分类命令行分阶段调度主入口。
-
-    Args:
-        argv (list[str] | None, optional): 显式传入的命令行参数列表。若为 None 则使用 sys.argv[1:]。
-
-    Returns:
-        int: 执行退出状态码。成功返回 0，失败返回非零。
-    """
+    """解析子命令并返回进程状态，失败时打印堆栈以定位出错阶段。"""
     parser = argparse.ArgumentParser(
         description="新都区优化版四类遥感土地利用/覆盖分类流水线阶段调度与闭环工具。"
     )
@@ -579,7 +521,6 @@ def main(argv: list[str] | None = None) -> int:
     run_id: str = args.run_id
     stage: str = args.stage
 
-    # 1. 阶段参数前置核验
     if stage in ("prepare", "classify", "evaluate"):
         if args.year is None or args.resolution is None:
             print(
@@ -593,7 +534,6 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Error: Invalid GridKey: {err}", file=sys.stderr)
             return 1
 
-    # 2. 定位项目根目录并加载上下文
     root_dir = args.root_dir
     config_path = args.config
     if root_dir is None and config_path.is_absolute():
@@ -601,7 +541,6 @@ def main(argv: list[str] | None = None) -> int:
         if (cand / "data").exists() or (cand / "configs").exists():
             root_dir = cand
 
-    # 若指定了存在的 env-file，显式同步至进程环境变量以防旧变量残留污染
     env_file = args.env_file
     if not env_file.is_absolute() and root_dir is not None:
         env_file = root_dir / env_file
@@ -626,7 +565,6 @@ def main(argv: list[str] | None = None) -> int:
         else f"python -m rs_urban.optimized_classification {' '.join(sys.argv[1:])}"
     )
 
-    # 3. 阶段分发调度
     try:
         if stage == "freeze-split":
             execute_freeze_split(ctx, run_id)
@@ -648,32 +586,25 @@ def main(argv: list[str] | None = None) -> int:
             build_or_update_manifest(ctx, run_id)
 
         elif stage == "export":
-            # 先构建一次清单以确保 checks 最新
             build_or_update_manifest(ctx, run_id)
             execute_export(ctx, run_id)
-            # 导出完成后补录产物证据
             build_or_update_manifest(ctx, run_id)
 
         elif stage == "all":
             print(f"[all] Starting end-to-end execution for run: {run_id}")
-            # 3.1 冻结划分
             execute_freeze_split(ctx, run_id)
 
-            # 3.2 遍历三个网格执行准备、分类与独立评价
             for key in SUPPORTED_GRID_KEYS:
                 print(f"\n--- Running grid: {key} ---")
                 execute_prepare(ctx, run_id, key)
                 execute_classify(ctx, run_id, key)
                 execute_evaluate(ctx, run_id, key)
 
-            # 3.3 汇总清单并核验准入状态
             manifest_p = build_or_update_manifest(ctx, run_id)
             print(f"[all] Generated run manifest: {manifest_p}")
 
-            # 3.4 导出发布成果
             execute_export(ctx, run_id)
 
-            # 3.5 补录发布产物
             build_or_update_manifest(ctx, run_id)
             print(f"[all] All stages successfully finished for run: {run_id}")
 

@@ -1,4 +1,4 @@
-"""从实景批次的已拟合模型和留出表生成四类分类对照。"""
+"""把像元、对象和融合方案放在同一套留出位置上比较，生成逐类指标与跨年转移表。"""
 
 import argparse
 import csv
@@ -26,7 +26,7 @@ CLASS_NAMES = ("建设用地", "耕地", "林草植被", "水体")
 
 
 def paired_changes(truth, predictions):
-    """区分一侧纠正和两侧都错但预测地类不同的情况。"""
+    """对每对方案统计哪些错误得到纠正、哪些位置新增错误，以及双方都错时是否预测不同。"""
     rows = []
     for left, right in combinations(predictions, 2):
         a, b = predictions[left], predictions[right]
@@ -39,14 +39,15 @@ def paired_changes(truth, predictions):
 
 
 def group_accuracy(correct, group_ids):
-    """按地块组计算正确率。只发布各组计数供前端复算，不导出测试点或地块编号。"""
+    """先计算各空间组内部的命中比例，再等权平均，同时返回每组正确数和样本数。"""
+    # 大地块可能贡献更多像元。先分组计算正确率可使每个地块组各占一份。
     counts = pd.Series(correct).groupby(group_ids).agg(["sum", "size"])
     groups = [{"correct": int(hits), "total": int(total)} for hits, total in counts.itertuples(index=False)]
     return float((counts["sum"] / counts["size"]).mean()), groups
 
 
 def object_map(ids, prediction, segments, classes):
-    """基学习器输出 Stacking 内部编码，先还原地类代码，再按对象 ID 对齐。"""
+    """把预测下标还原为真实地类，再将对象编号映射到栅格。背景继续使用零。"""
     lookup = pd.Series(classes[np.asarray(prediction).reshape(-1).astype(int)], index=ids)
     valid = segments > 0
     result = np.zeros(segments.shape, dtype="uint8")
@@ -55,7 +56,7 @@ def object_map(ids, prediction, segments, classes):
 
 
 def train_object_models(run, out):
-    """只在冻结训练表拟合。训练阶段以留出掩膜核对对象隔离，不读留出类别。"""
+    """从固定对象表训练四个独立模型，逐个输出全景分类图和拟合结果，记录训练表摘要。"""
     train = pd.read_csv(run/"train_objects.csv")
     objects = pd.read_csv(run/"object_features.csv")
     with rasterio.open(run/"segments.tif") as ds:
@@ -70,7 +71,7 @@ def train_object_models(run, out):
     labels = train.class_id.to_numpy()
     for algorithm in SINGLE_MODELS:
         model = fit_single_model(algorithm, train[features], labels, seed=42)
-        # argmax 得到概率列下标。object_map 先用 classes_ 恢复地类，再按对象编号回填。
+        # 最大项返回概率列下标，后续通过 classes_ 将下标还原为地图地类编号。
         encoded = model.predict_proba(objects[features]).argmax(axis=1)
         image = object_map(objects.segment_id, encoded, segments, model.classes_)
         with rasterio.open(out/f"object_{algorithm}.tif", "w", **profile) as dst:
@@ -84,12 +85,13 @@ def train_object_models(run, out):
 
 
 def grid_predictions(run, year, resolution, independent=None):
-    """按已保存模型推断整景对象，不重新拟合或改变留出划分。"""
+    """逐项提供当前网格的方案名称、预测图和输入字段。用已保存的基模型生成单模型对照。"""
     with rasterio.open(run/"segments.tif") as ds:
         segments = ds.read(1)
         grid = ds.shape, ds.transform, ds.crs
 
     def read(path, all_bands=False):
+        """先核对对象网格，再按请求取第一层分类或所有概率层。"""
         with rasterio.open(path) as src:
             if (src.shape, src.transform, src.crs) != grid:
                 raise ValueError(f"模型与对象网格未对齐：{path}")
@@ -112,24 +114,22 @@ def grid_predictions(run, year, resolution, independent=None):
     objects = pd.read_csv(run/"object_features.csv")
     fitted = joblib.load(run/"stacking/model.joblib")
     x = objects[list(fitted.feature_names_in_)]
-    # 直接读取在全部训练对象上拟合的三个基模型，单独制图时跳过第二层逻辑回归。
+    # 读取全训练集上拟合的三个基模型，分别制图时跳过第二层逻辑回归。
     for name, estimator in fitted.named_estimators_.items():
         prediction = estimator.predict(x)
         yield f"object_{name}", object_map(objects.segment_id, prediction, segments, fitted.classes_), list(x.columns)
 
     probability = read(run/"stacking/probabilities.tif", all_bands=True)
-    # 四个波段固定对应类别 1 至 4。沿波段轴找最大概率，保留 0 表示无数据。
     before = np.where(np.all(probability >= 0, axis=0), probability.argmax(axis=0) + 1, 0)
     yield "stacking_before_crf", before.astype("uint8"), list(x.columns)
     yield "obia_stacking", read(run/f"final/lulc_{year}_{resolution}m.tif"), list(x.columns)
 
 
 def export_grid(public_api, batch_dir, outputs, reports, reference, palette, standalone_run=None):
-    """每个模型共用同一批留出像元，缺测不能静默改变精度分母。"""
+    """用同一组留出坐标提取各方案预测，返回评价行、逐点配对统计及地图数组。"""
     year, resolution = reference["year"], reference["resolution"]
     sub = Path(str(year)) / f"{resolution}m"
     samples = pd.read_csv(reports/sub/"holdout/holdout_pixels.csv")
-    # 1992 年历史评价以 v1 写入指纹；两个 2021 年网格使用采样记录中的版本。
     version = json.loads((reports/sub/"sampling.json").read_text(encoding="utf8"))["sample_version"]
     holdout_id = compute_holdout_id(GridKey(year, resolution), "v1" if year == 1992 else version,
                                     samples.to_dict("records"))
@@ -145,6 +145,7 @@ def export_grid(public_api, batch_dir, outputs, reports, reference, palette, sta
             rasters[method] = image
         predicted = image[samples.row.to_numpy(), samples.col.to_numpy()]
         predictions[method] = predicted
+        # 同一网格统一使用冻结留出坐标，避免方案之间的分母变化干扰比较。
         matrix = compute_confusion_matrix(truth, predicted)
         if np.sum(matrix) != len(samples):
             raise ValueError(f"{sub}/{method} 存在无有效预测的留出点")
@@ -173,7 +174,6 @@ def export_grid(public_api, batch_dir, outputs, reports, reference, palette, sta
             if method in OBJECT_IDS:
                 target.write_bytes((independent/f"{method}.tif").read_bytes())
             else:
-                # 导出与留出评价逐格相同的整景预测，保留原投影和 0 缺测编码。
                 with rasterio.open(outputs/sub/"segments.tif") as source:
                     profile = source.profile.copy()
                 profile.update(dtype="uint8", count=1, nodata=0, compress="deflate")
@@ -192,7 +192,7 @@ def export_grid(public_api, batch_dir, outputs, reports, reference, palette, sta
 
 
 def transition_rows(first, last, units):
-    """按 1992 行、2021 列统计，各单元边缘按真实交面积计权。缺测退出分母。"""
+    """对两年均有效的位置累计面积。矩阵行表示早期类别，列表示后期类别。"""
     rows = []
     for unit_id, name, indices, weights in units:
         a, b = first.flat[indices], last.flat[indices]
@@ -208,7 +208,7 @@ def transition_rows(first, last, units):
 
 
 def write_transitions(path, method, rows):
-    """每个统计单元按 1992 地类写四行。保留面积不计入转入和转出，单位为平方千米。"""
+    """逐单元导出转移矩阵的各行，计算转入和转出时排除对角线上的保留面积。"""
     with path.open("w", newline="", encoding="utf-8-sig") as file:
         table = csv.writer(file)
         table.writerow(["模型", "行政区代码", "统计单元", "共同有效面积_km2", "有效覆盖率_pct", "1992年地类",
@@ -225,6 +225,7 @@ def write_transitions(path, method, rows):
 
 
 def export_accuracy(public_api, batch_dir, outputs, reports, evaluation, paired, palette, standalone_run=None):
+    """把各网格的精度、同年配对差异与同模型跨年转移整理成工作台数据。"""
     accuracy = {**evaluation[0], "evaluations": [], "pairs": {}}
     maps = {}
     for reference, grid in zip(paired, evaluation, strict=True):

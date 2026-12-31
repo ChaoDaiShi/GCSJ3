@@ -4,7 +4,10 @@ import { useRoute } from 'vue-router'
 import { RefreshCw } from '@lucide/vue'
 import { useReleaseStore } from '../stores/release'
 import { useReleaseData } from '../services/useReleaseData'
-import { routeChapters, type Area, type Atlas, type MultiYearData } from './data'
+import { type Area, type Atlas, type MultiYearData } from './data'
+import { useLandStore } from '../stores/land'
+import { storeToRefs } from 'pinia'
+import AtlasAnalysis from './AtlasAnalysis.vue'
 import { useChapters } from './motion'
 import Observation from './Observation.vue'
 import AreaChange from './AreaChange.vue'
@@ -19,26 +22,23 @@ const emit = defineEmits<{ settings: []; ready: [] }>()
 const route = useRoute()
 const release = useReleaseStore()
 const { data: atlas, error: atlasError } = useReleaseData<Atlas>('atlas')
-const { data: area, error: areaError } = useReleaseData<Area>('expansion')
-const { data: multiyear } = useReleaseData<MultiYearData>('multiyear')
-const problem = computed(() => atlasError.value || areaError.value)
+const { data: multiyear, loading: loadingYears } = useReleaseData<MultiYearData>('multiyear')
+const land = useLandStore()
+const area = computed(() => land.current?.expansion as Area | undefined)
+const problem = computed(() => atlasError.value || land.error)
 const root = ref<HTMLElement | null>(null)
-const year = ref(2021)
+const { year } = storeToRefs(land)
 const townsReady = ref(false)
 const auditReady = ref(false)
 const spatialReady = ref(false)
 const jointReady = ref(false)
-const settled = computed(() => townsReady.value && auditReady.value && spatialReady.value && jointReady.value)
+const settled = computed(() => !loadingYears.value && townsReady.value && auditReady.value && spatialReady.value && jointReady.value)
 const focus = ref('')
 const pixel = ref<{row:number;column:number}>()
 const spatial = ref<InstanceType<typeof SurfaceLab>|null>(null)
 useChapters(root)
-const target = computed(() => {
-  if (route.hash) return route.hash.slice(1)
-  if (route.name === 'workbench') return ({ accuracy: 'accuracy', expansion: 'towns', drivers: 'towns', maps: 'geography', models: 'methods' } as Record<string, string>)[String(route.query.tab)] || 'towns'
-  return routeChapters[String(route.name)] || 'intro'
-})
-watch([root, target, settled, () => route.fullPath], async ([element, id, ready], [previous,,wasReady], onCleanup) => {
+const target = computed(() => route.hash.slice(1) || 'intro')
+watch([root, target, settled], async ([element, id, ready], [previous,,wasReady], onCleanup) => {
   if (!element || !ready) return
   let stale = false
   onCleanup(() => { stale = true })
@@ -57,12 +57,13 @@ watch([root, target, settled, () => route.fullPath], async ([element, id, ready]
 </script>
 
 <template>
-  <div v-if="atlas && area" ref="root" class="atlas">
+  <div v-if="atlas && area && land.methods.length === 2" ref="root" class="atlas">
     <Observation :area="area" :atlas="atlas" :pixel="pixel" @year="year=$event" @locate="pixel=$event" @follow="spatial?.toSource()"/>
     <SurfaceLab v-if="pixel" ref="spatial" :pixel="pixel" :palettes="atlas.palettes" @locate="pixel=$event" @settled="spatialReady=true"/>
     <AreaChange :area="area" v-model:focus="focus"/>
     <Towns @settled="townsReady=true" v-model:focus="focus" :area="area"/>
     <Models v-model:year="year" :pixel="pixel" :palettes="atlas.palettes" :scenes="atlas.scenes" :experiment="atlas.experiments" :district="area.district" @settled="jointReady=true"/>
+    <AtlasAnalysis />
     <Accuracy @settled="auditReady=true" v-model:year="year" :has-multiyear="!!multiyear"/>
     <MultiYear v-if="multiyear" :data="multiyear"/>
     <Sources :atlas="atlas" :area="area" @settings="emit('settings')"/>

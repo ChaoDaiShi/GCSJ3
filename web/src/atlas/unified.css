@@ -1,0 +1,44 @@
+/* 主图志及各专题共用一套导航、版心、颜色和模型选择。 */
+.atlas-site .nav-menu:not(.legacy-menu){display:flex}
+.atlas-site .primary-nav{gap:clamp(14px,1.85vw,34px)}
+.atlas-site .head-actions{gap:6px}
+.atlas-site .atlas-model-row{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;border-top:1px solid var(--hairline);padding:16px 0;margin-bottom:20px}
+.atlas .archive-scope{margin:0 0 24px}
+.atlas .land-selector select,.atlas-site .legacy-body select{border:1px solid #bdcfc2;border-radius:6px;font-size:14px;padding:9px;max-width:100%;min-width:0}
+.atlas .land-selector label{font-size:14px}
+.atlas .measure .land-selector{margin-bottom:18px}
+.atlas-site .legacy-body{background:var(--fog);font-family:var(--sans);color:var(--forest)}
+.legacy-body .workbench-hero{background:var(--forest);color:white;border:0;border-radius:8px;padding:25px 30px}
+.legacy-body .workbench-hero .hero-copy :is(h1,p){color:white}
+.legacy-body .workbench-hero .hero-copy .hero-context{color:var(--lime)}
+.legacy-body .workbench-tabs{background:#e4ece3;border-color:var(--hairline)}
+.legacy-body .workbench-tabs button[aria-selected=true]{background:var(--forest);color:white;border-color:var(--forest)}
+.legacy-body .workbench-panel-heading h2,.legacy-body .section-heading h3,.legacy-body .workbench .figure-head h3{color:var(--forest)}
+.legacy-body .workbench-panel,.legacy-body .workbench{background:transparent}
+.legacy-body .analysis-header h1,.legacy-body .study-home h1{font:650 clamp(25px,3vw,46px)/1.25 var(--sans);letter-spacing:-.03em}
+.legacy-body .workbench .segmented button.selected{color:var(--pine)}
+.legacy-body .workbench .stat-card{border-top-color:var(--pine)}
+.legacy-body .map-page{min-height:calc(100svh - var(--nav-height) - 75px)}
+.legacy-body .map-toolbar{padding-inline:var(--gutter)}
+.legacy-body .legacy-top{padding-bottom:14px}
+.atlas .model-guide .compare-bar{margin-block:14px}
+.atlas .model-guide h2{font-size:18px;letter-spacing:0}
+.atlas .model-guide h3,.atlas .model-drivers h3{font-size:16px;letter-spacing:0}
+.atlas .model-guide .compare-caption,.atlas .model-guide .table-tip{margin:10px 0}
+.atlas .atlas-lab .figure-head h3{font-size:16px}
+.atlas .atlas-lab .figure-head p{font-size:12px}
+.atlas .atlas-lab .panel-toolbar{flex-wrap:wrap}
+.atlas .atlas-lab .panel-stack{min-width:0}
+.atlas .atlas-lab .control-row{flex-wrap:wrap}
+.atlas .atlas-lab .topic-controls .segmented{flex-wrap:wrap}
+.atlas .atlas-lab .topic-controls .segmented button{font-size:13px}
+@media(max-width:1160px){.atlas-site .primary-nav{display:none}}
+@media(max-width:720px){
+  .legacy-body .workbench-hero{padding:16px}
+  .legacy-body .legacy-top{font-size:12px;gap:5px;flex-wrap:wrap}
+  .legacy-body .legacy-top .flat-link{font-size:12px}
+  .atlas-site .atlas-model-row{margin-bottom:14px}
+  .atlas .model-guide{padding:12px}
+  .atlas .atlas-lab .land-selector select,.legacy-body .land-selector select{padding:6px 0;font-size:12px}
+  .atlas-site .legacy-body .page-wrap{width:calc(100% - 28px)}
+}

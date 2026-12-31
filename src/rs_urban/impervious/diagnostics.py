@@ -1,4 +1,4 @@
-"""只用训练区弱标签做空间折外诊断，留出盲判点始终独立。"""
+"""对不透水面弱标签做空间折外诊断，并安排训练区困难点的判读顺序。"""
 
 import numpy as np
 import pandas as pd
@@ -8,7 +8,7 @@ from .models import AGREEMENT_MEMBERS, CONTEXT_MODELS, agreement_map, fit_model,
 
 
 def training_review_order(candidates, split, score_vectors, year):
-    """只排序尚未判读的训练区点；每个空间块先取一处，再取下一轮。"""
+    """优先安排模型分歧大或接近决策边界的未判读点，轮流覆盖不同空间块。"""
     r, c = candidates.row.to_numpy(int), candidates.col.to_numpy(int)
     if not (split[r, c] == 1).all():
         raise ValueError("训练复核队列只能包含冻结训练区的候选点")
@@ -16,7 +16,6 @@ def training_review_order(candidates, split, score_vectors, year):
     table = candidates[["point_id", "block_id", "x_m", "y_m", f"image_{year}"]].copy()
     table["year"] = year
     table = table.rename(columns={f"image_{year}": "image_date"})
-    # 优先看模型间分数差大的点，其次看接近二元边界的点。交给判读者的表仅含定位信息。
     table["spread"] = np.ptp(scores_at_points, axis=0)
     table["margin"] = np.abs(scores_at_points - .5).min(axis=0)
     pending = candidates[f"ref_{year}"].isna() & (scores_at_points >= 0).all(axis=0)
@@ -28,15 +27,16 @@ def training_review_order(candidates, split, score_vectors, year):
 
 
 def spatial_folds(labels, blocks, patches, seed):
-    """每个空间块整块验证，同时移除跨越验证块边界的同源斑块。"""
+    """按块留出验证点，再从训练侧移除与验证点属于同一斑块的样本。"""
     splitter = StratifiedGroupKFold(4, shuffle=True, random_state=seed)
     for train, test in splitter.split(np.zeros(len(labels)), labels, blocks):
+        # 即使训练和验证位于不同块，同一斑块仍可能跨界。这里把同源训练点一并去掉。
         train = train[~np.isin(patches[train], patches[test])]
         yield train, test
 
 
 def weak_diagnostics(weak, basic, enriched, year, seed, certainty):
-    """各方法使用同一批验证点，折外明细可追溯到每个空间块和斑块。"""
+    """让所有方案预测同一批未参与该折训练的弱标签点，返回逐点记录和汇总指标。"""
     labels = weak.label_code.to_numpy()
     blocks = weak.block_id.to_numpy()
     patches = weak.patch_id.to_numpy()
@@ -66,6 +66,7 @@ def weak_diagnostics(weak, basic, enriched, year, seed, certainty):
             summary.append(dict(year=year, method=name, decision=decision,
                                 patches=int(group.patch_id.nunique()), blocks=int(group.block_id.nunique()),
                                 **scores(group.label.to_numpy(), group[decision].to_numpy())))
+    # 先按点号对齐各模型的结果，再判断同一地点是否满足共识条件。
     votes = point_table.pivot(index="point_id", columns="method", values="published")
     by_id = weak.set_index("point_id").loc[votes.index]
     consensus = agreement_map([votes[name].to_numpy() for name in AGREEMENT_MEMBERS])

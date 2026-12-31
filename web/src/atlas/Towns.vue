@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useLandStore } from '../stores/land'
 import { useRoute } from 'vue-router'
 import { Check, Download, RotateCcw } from '@lucide/vue'
 import { useAnalysis } from '../services/useAnalysis'
 import { useReleaseStore } from '../stores/release'
 import type { ExpansionQuery, ExpansionMetric } from '../types/api'
 import { fmt, pct, exportCsv, townTable, type Area, type Town } from './data'
+import LandSelector from '../components/LandSelector.vue'
 import TownPlot from './TownPlot.vue'
 import TownRelation from './TownRelation.vue'
 import TownRanking from './TownRanking.vue'
@@ -15,11 +17,12 @@ import StoryLink from './StoryLink.vue'
 const props = defineProps<{ area: Area }>()
 const release = useReleaseStore()
 const route = useRoute()
-const all = props.area.townships
-const ids = all.map(t => t.unit_id)
+const land = useLandStore()
+const all = computed(() => props.area.townships)
+const ids = all.value.map(t => t.unit_id)
 const presets = [
-  { label:'全部', ids }, { label:'街道', ids:all.filter(t => t.unit_type === 'street').map(t => t.unit_id) },
-  { label:'镇', ids:all.filter(t => t.unit_type === 'town').map(t => t.unit_id) },
+  { label:'全部', ids }, { label:'街道', ids:all.value.filter(t => t.unit_type === 'street').map(t => t.unit_id) },
+  { label:'镇', ids:all.value.filter(t => t.unit_type === 'town').map(t => t.unit_id) },
 ]
 const metrics = { net_km2:'净增面积', added_km2:'新增面积', lost_km2:'减少面积', annual_intensity_pct:'年均扩张强度' }
 const tabs = ['环形矩阵', '三元图', '关联散点', '三维对比', '明细']
@@ -37,17 +40,17 @@ const selection = computed(() => ({ metric:metric.value, units:choice.value }))
 watch(selection, payload => { if (!choice.value.includes(focus.value)) focus.value=''; void execute(payload) }, { immediate:true, deep:true })
 const emit = defineEmits<{ settled: [] }>()
 watch(loading, busy => { if (!busy) emit('settled') }, { once:true })
-const group = computed(() => !error.value ? result.value?.groups.baseline : null)
+const group = computed(() => !error.value ? result.value?.groups[land.model] : null)
 const rows = computed(() => [...(group.value?.rows ?? []) as Town[]].sort((a,b) => b[metric.value] - a[metric.value]))
 const current = computed(() => rows.value.find(t => t.unit_id === focus.value) || rows.value[0])
-const byNet = [...all].sort((a,b) => b.net_km2 - a.net_km2)
-const topThree = byNet.slice(0,3).reduce((sum,t) => sum+t.net_km2,0)
-const fastest = [...all].sort((a,b) => b.annual_intensity_pct-a.annual_intensity_pct)[0]
+const byNet = computed(() => [...all.value].sort((a,b) => b.net_km2 - a.net_km2))
+const topThree = computed(() => byNet.value.slice(0,3).reduce((sum,t) => sum+t.net_km2,0))
+const fastest = computed(() => [...all.value].sort((a,b) => b.annual_intensity_pct-a.annual_intensity_pct)[0])
 watch(focus, id => {
   if (id && !choice.value.includes(id)) choice.value = [...choice.value, id]
 })
 function selectRank(id:string) { focus.value=id }
-function compareSpeed() { choice.value=[...ids]; metric.value='net_km2'; focus.value=fastest.unit_id; mode.value=0 }
+function compareSpeed() { choice.value=[...ids]; metric.value='net_km2'; focus.value=fastest.value.unit_id; mode.value=0 }
 function reset() { choice.value = [...ids]; metric.value = 'net_km2'; mode.value = 0; focus.value = '' }
 function changeTown(id: string) {
   choice.value = choice.value.includes(id) ? choice.value.filter(v => v !== id) : [...choice.value, id]
@@ -58,9 +61,10 @@ function changeTown(id: string) {
   <section id="towns" class="atlas-section is-white">
     <div class="atlas-container">
       <div class="atlas-grid section-intro" data-reveal>
-        <div><span class="part">03 / Townships</span><h2>三个街道贡献了<br>全区净增的 <em>{{ pct(topThree/area.district.net_km2) }}</em></h2></div>
+        <div><span class="part">03 / Townships</span><h2>前三个街镇贡献了<br>全区净增的 <em>{{ pct(topThree/area.district.net_km2) }}</em></h2></div>
         <p class="prose">{{ byNet.slice(0,3).map(t=>t.name).join('、') }}共净增 <b>{{ fmt(topThree) }} km²</b>。若将净增除以辖区面积和 {{ area.elapsed_years }} 年，年均扩张强度最高的是<b>{{ fastest.name }}</b>，它在净增面积上仅排第 {{ byNet.indexOf(fastest)+1 }}。</p>
       </div>
+      <div class="atlas-model-row"><LandSelector label="街镇分析算法"/><RouterLink class="flat-link" to="/workbench?tab=expansion">对照两种算法的扩张排名 ↗</RouterLink></div>
       <div class="atlas-grid town-grid">
         <aside class="town-filter">
           <div class="bars-title">
@@ -91,7 +95,7 @@ function changeTown(id: string) {
             <div role="group" aria-label="扩张指标" class="switch-set">
               <button v-for="(name, key) in metrics" :key="key" :aria-pressed="metric===key" @click="metric=key">{{ name }}</button>
             </div>
-            <button class="flat-link export-selection" :disabled="!rows.length || loading" @click="exportCsv('街镇扩张_所选范围',townTable(rows))"><Download :size="16"/>导出 CSV</button>
+            <button class="flat-link export-selection" :disabled="!rows.length || loading" @click="exportCsv('街镇扩张_所选范围_'+land.model,townTable(rows))"><Download :size="16"/>导出 CSV</button>
           </div>
           <div class="line-tabs" role="group" aria-label="街镇图表">
             <button v-for="(tab, i) in tabs" :key="tab" :aria-pressed="mode===i" @click="mode=i">{{ tab }}</button>
@@ -100,7 +104,7 @@ function changeTown(id: string) {
             <template v-if="mode < 2">
               <component :is="mode===0 ? TownRanking : TownTernary" :rows="rows" :metric="metric" :label="metrics[metric]" :unit="unit"
                 :selected="current.unit_id" @choose="selectRank"/>
-              <p class="town-readout" aria-live="polite"><b>{{ current.name }}</b> 的建设用地从 {{ fmt(current.built_1992_km2) }} 增至 {{ fmt(current.built_2021_km2) }} km²，净增 {{ fmt(current.net_km2) }} km²。两期共同有效覆盖率为 {{ pct(current.valid_ratio) }}。<strong v-if="current.valid_ratio < .9">有效范围较小，比较时需谨慎。</strong>
+              <p class="town-readout" aria-live="polite"><b>{{ current.name }}</b> 的建设用地从 {{ fmt(current.built_1992_km2) }} 变为 {{ fmt(current.built_2021_km2) }} km²，净增 {{ fmt(current.net_km2) }} km²。两期共同有效覆盖率为 {{ pct(current.valid_ratio) }}。<strong v-if="current.valid_ratio < .9">有效范围较小，比较时需谨慎。</strong>
                 <RouterLink to="/#change" @click="focus=current.unit_id">查看该街镇的面积增减 ↑</RouterLink>
               </p>
             </template>

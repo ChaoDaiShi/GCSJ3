@@ -5,6 +5,9 @@ import { fmt, signed, type Area, type Experiment } from './data'
 import fields from './art/fields.webp'
 import orbit from './art/orbit.webp'
 
+import { useLandStore } from '../stores/land'
+import { landModelNames } from '../services/modelInputs'
+const land = useLandStore()
 const props = defineProps<{ area: Area; experiment: Experiment }>()
 const emit = defineEmits<{ topic:[index:number] }>()
 const current = ref(0)
@@ -13,11 +16,11 @@ const district = computed(() => props.area.district)
 const leader = computed(() => [...props.area.townships].sort((a, b) => b.net_km2 - a.net_km2)[0])
 const pages = computed(() => [
   { title: '新都的生长边界', photo: '', label: '城市扩张', chapter: 'geography', action: '对照两期影像',
-    caption: '29 年间，新都区的建设用地净增 ' + fmt(district.value.net_km2) + ' 平方公里。这些变化集中在哪里？从两次卫星过境说起。' },
+    caption: landModelNames[land.model] + ' 的两期分类图显示，29 年间新都建设用地净增 ' + fmt(district.value.net_km2) + ' 平方公里。这些变化集中在哪里？从两次卫星过境说起。' },
   { title: '增长落在哪些街镇？', photo: fields, label: '街镇差异', chapter: 'towns', action: '比较街镇',
     caption: leader.value.name + '的建设用地净增 ' + fmt(leader.value.net_km2) + ' km²，位列全区第一。换成年均扩张强度，排名会怎样变化？' },
   { title: '从像元到地块', photo: orbit, label: '分类实验', chapter: 'methods', action: '对比算法',
-    caption: '同一片土地，两种分类方案给出的净增面积相差 ' + fmt(props.experiment.difference) + ' km²。逐步对照像元分类、对象集成与空间优化。' },
+    caption: '同一片土地，两种分类方案给出的净增面积相差 ' + fmt(Math.abs(land.methods[1].expansion!.district.net_km2! - district.value.net_km2)) + ' km²。对照两期留出精度，查看地类误报和漏报。' },
 ])
 const page = computed(() => pages.value[current.value])
 const slides = (step: number) => { current.value = (current.value + step + pages.value.length) % pages.value.length }

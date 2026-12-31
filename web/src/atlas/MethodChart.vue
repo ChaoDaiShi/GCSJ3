@@ -3,10 +3,12 @@ import { computed } from 'vue'
 import { fmt, signed, type Experiment } from './data'
 
 const props = defineProps<{
-  grids: Experiment['grids']; index: number; pair: number[]; names: string[]
+  grids: Experiment['grids']; index: number; pair: number[]; names: string[]; ids: string[]
 }>()
 const emit = defineEmits<{ choose: [index: number]; compare: [ids: number[]] }>()
-const labels = ['SVM', 'RF', 'Stacking', '+ CRF']
+const abbreviations: Record<string,string> = { object_mlp:'MLP',object_knn:'KNN',object_logistic:'LR',object_extra_trees:'ET',
+  svm_6band:'SVM',rf_indices:'RF',object_rf:'地块RF',object_lightgbm:'LGBM',object_catboost:'Cat',stacking_before_crf:'Stack',obia_stacking:'+CRF' }
+const labels = computed(() => props.ids.map(id=>abbreviations[id]))
 const scores = computed(() => props.grids[props.index].scores)
 // Fix the same symmetric scale across all three grids. A diagonal is a score, never a 0-point difference.
 const extent = computed(() => Math.ceil(Math.max(...props.grids.map(g => {
@@ -36,6 +38,7 @@ const comparisons = computed(() => props.grids.map(g => {
       <span class="scale-label">差值 / 百分点</span>
       <span class="scale">−{{ extent }} <i></i> +{{ extent }}</span>
     </div>
+    <div class="matrix-scroll" tabindex="0" aria-label="算法差值矩阵，可横向滚动">
     <table class="pair-matrix" aria-label="同网格方法逐对总体精度差值">
       <thead><tr>
         <th scope="col">A ＼ B</th>
@@ -55,6 +58,7 @@ const comparisons = computed(() => props.grids.map(g => {
         </tr>
       </tbody>
     </table>
+    </div>
     <figcaption class="note">对角线是各方法的 OA。点选其余格子，用列方法 B 减去行方法 A。蓝色为提升，赭红为下降，斜纹为未评估。</figcaption>
     <table class="paired" aria-label="当前两种方法的各网格留出精度">
       <thead><tr><th>留出网格</th><th>A / %</th><th>B / %</th><th>差值 / 百分点</th></tr></thead>
@@ -122,4 +126,9 @@ const comparisons = computed(() => props.grids.map(g => {
   .paired th,.paired td { font-size:12px; padding:6px 3px; }
   .paired thead th { font-size:11px; }
 }
+.matrix-scroll { overflow:auto; }
+.matrix-scroll .pair-matrix { min-width:720px; width:100%; margin:0; border-spacing:2px; }
+.matrix-scroll .pair-matrix th:first-child { width:64px; position:sticky; left:0; background:var(--fog); z-index:2; }
+.matrix-scroll .pair-matrix th { font-size:12px; }
+.matrix-scroll .pair-matrix td > * { min-height:36px; font-size:12px; }
 </style>

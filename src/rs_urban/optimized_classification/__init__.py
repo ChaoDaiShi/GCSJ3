@@ -1,8 +1,4 @@
-"""新都区四类优化遥感分类流水线 (xindu_optimized_4class)。
-
-本包实现了基于对象特征提取、SLIC 超像素分割、多模型 Stacking 集成分类以及
-DenseCRF 空间-光谱条件随机场后处理的优化分类算法体系。
-"""
+"""提供四分类数据结构与流程入口，允许评价工具单独读取数据定义。"""
 
 from __future__ import annotations
 
@@ -27,7 +23,7 @@ from rs_urban.optimized_classification.samples import (
 
 
 def main(argv: list[str] | None = None) -> int:
-    """只在运行训练流水线时加载模型依赖，网页精度对照仅需契约与评价函数。"""
+    """实际执行命令时才导入训练模块，返回分类流水线的退出码。"""
     from rs_urban.optimized_classification.__main__ import main as run_pipeline
 
     return run_pipeline(argv)

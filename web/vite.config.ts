@@ -31,7 +31,7 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       strictPort: atlas,
       watch: atlas ? { ignored: ['**/public/api/**'] } : undefined,
-      proxy: { [atlas ? '/api/v1/' : '/api/v1/analysis']: 'http://127.0.0.1:8765' },
+      proxy: { '/api/v1/': 'http://127.0.0.1:8765' },
     },
   }
 })

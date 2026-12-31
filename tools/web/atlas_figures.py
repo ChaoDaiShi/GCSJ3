@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
-import sys
 from pathlib import Path
 
 import matplotlib as mpl
@@ -17,15 +15,10 @@ from matplotlib.patches import Patch
 from atlas_landsat import VEGETATION, MISSING
 from atlas_surfaces import PALETTES, write_surfaces
 
-SKILL = Path(os.environ.get("SCI_FIGURES_HOME", Path.home() / ".codex/skills/sci-figures"))
-sys.path.insert(0, str(SKILL / "scripts"))
-import sci_figures as sci
-from journal_style import configure_journal
-
-BLUE, RED, GREEN, INK, PURPLE = sci.PALETTE
+# 论文图仅依赖项目自带的 Matplotlib，沿用图志的蓝、赭、绿配色。
+BLUE, RED, GREEN, INK, PURPLE = "#28669B", "#BD593A", "#157760", "#163337", "#765989"
 GRAY = "#47545b"
 YEARS = (1992, 2021)
-PAPER = 178
 DPI = 400
 
 
@@ -45,11 +38,15 @@ def clean(ax):
 
 
 def finish(fig, folder, name, raster_layers=()):
-    info = sci.export(fig, folder / name, formats=("png", "pdf", "svg"),
-                      dpi=DPI, print_mm=PAPER, pad=.09, raster_layers=raster_layers)
+    # 曲面网格按位图嵌入，文字和坐标轴保持矢量。
+    for layer in raster_layers:
+        layer.set_rasterized(True)
+    for ext in ("png", "pdf", "svg"):
+        fig.savefig(folder / (name + "." + ext), dpi=DPI, pad_inches=.09,
+                    bbox_inches="tight", facecolor="white")
     fig.savefig(folder / (name + "-preview.png"), dpi=119, pad_inches=.09, bbox_inches="tight")
     plt.close(fig)
-    print(f"{name}: {info['pixel_width']} px, {info['print_dpi']} dpi at {PAPER} mm", flush=True)
+    print(f"{name}: PNG / PDF / SVG", flush=True)
 
 
 def window_indices(spectra):
@@ -401,7 +398,13 @@ def classification_plate(experiment, reports, folder):
 
 def render_figures(ctx, atlas, stage, private):
     """此批次的文字、比例与图形由同一数据派生。"""
-    configure_journal(size=8.8, dpi=DPI, require_chinese=True)
+    from matplotlib import font_manager
+    installed = {font.name for font in font_manager.fontManager.ttflist}
+    families = [name for name in ("Microsoft YaHei", "Noto Sans CJK SC", "SimHei", "PingFang SC") if name in installed]
+    if not families:
+        raise ValueError("请安装支持中文的制图字体")
+    mpl.rcParams.update({"font.family":families, "font.size":8.8, "pdf.fonttype":42,
+                         "svg.fonttype":"none", "axes.unicode_minus":False, "savefig.dpi":DPI})
     mpl.rcParams.update({"axes.labelsize":8.5, "svg.hashsalt":"xindu-atlas", "figure.constrained_layout.use":False})
     folder = stage / "figures"
     folder.mkdir(parents=True, exist_ok=True)
